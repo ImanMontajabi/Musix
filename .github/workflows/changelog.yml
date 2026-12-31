@@ -1,0 +1,62 @@
+name: Changelog
+
+# Every pull request adds a fragment to changelog.d/ or carries the skip-changelog label, and Version is valid.
+# Apart from ci.yml so that a label or title edit re-runs this check alone.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read # the labels
+
+concurrency:
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: Changelog and version
+    runs-on: ubuntu-latest
+    steps:
+      # The PR head and the base commit the event names, not the branch tips: when a stacked PR is retargeted
+      # while its parent merges, the base branch may already contain this PR's own fragment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: No fragments on this branch
+        if: hashFiles('changelog.d/README.md') == ''
+        run: echo "::notice::No changelog.d on this branch (the C++/Qt line), so no fragment is required."
+
+      - name: Version file
+        if: hashFiles('Version') != ''
+        run: scripts/version.sh check
+
+      # The labels are read now, not from the event: `gh pr create --label` adds them after the event that starts
+      # this run is written, so the event of a freshly opened PR has none.
+      - name: Changelog fragment
+        if: hashFiles('changelog.d/README.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        run: |
+          set -euo pipefail
+          python3 -I scripts/changelog.py check
+          if python3 -I scripts/changelog.py check --base "$BASE"; then exit 0; fi
+          for wait in 0 5 10; do
+            sleep "$wait"
+            labels="$(gh api "$LABELS" --jq '.[].name')"
+            if grep -qx skip-changelog <<< "$labels"; then
+              echo "::notice::skip-changelog label: no fragment required."
+              exit 0
+            fi
+          done
+          echo "::error::No changelog fragment and no skip-changelog label."
+          exit 1
+
+      - name: Notes preview
+        if: hashFiles('changelog.d/README.md') != ''
+        run: python3 -I scripts/changelog.py render >> "$GITHUB_STEP_SUMMARY"
