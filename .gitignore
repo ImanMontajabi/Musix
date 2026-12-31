@@ -1,8 +1,10 @@
 # Public source allowlist. Review new top-level paths and assets before adding them.
 /*
 !/.gitignore
+!/.github/
 !/CLAUDE.md
 !/README.md
+!/SECURITY.md
 !/docs/
 !/LICENSE
 !/NOTICE
@@ -15,6 +17,15 @@
 !/assets/
 !/licenses/
 !/shaders/
+# The Swift app. Musix.xcodeproj is generated from project.yml, never committed.
+!/project.yml
+!/Version
+!/CHANGELOG.md
+!/changelog.d/
+!/App/
+!/AppTests/
+!/UITests/
+!/MusixKit/
 
 /src/*
 !/src/*.cpp
@@ -35,6 +46,7 @@
 /scripts/*
 !/scripts/*.sh
 !/scripts/*.py
+!/scripts/*.swift
 /tests/*
 !/tests/*.cpp
 !/tests/*.h
@@ -85,13 +97,30 @@ settings.json
 .idea/
 .vscode/
 
-# The README, CLAUDE.md and the docs/ guide are the only Markdown in the
-# public repository.
+# The README, CLAUDE.md, the docs/ guide and what GitHub reads (the security
+# policy, the pull request template) are the only Markdown in the public
+# repository.
 *.[mM][dD]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
 !/README.md
 !/docs/*.md
 !/CLAUDE.md
+!/SECURITY.md
+!/.github/*.md
+!/CHANGELOG.md
+!/changelog.d/*.md
+
+# Swift build products. The sources are let back in by name, because the private
+# state patterns above match without regard to case on macOS: `credentials*`
+# would drop CredentialsStore.swift.
+.build/
+.swiftpm/
+xcuserdata/
+!/App/**/*.swift
+!/AppTests/**/*.swift
+!/UITests/**/*.swift
+!/MusixKit/Sources/**/*.swift
+!/MusixKit/Tests/**/*.swift
 
 # macOS packaging: the release build, the downloaded and compiled payloads it
 # reuses, and the artifacts it produces.

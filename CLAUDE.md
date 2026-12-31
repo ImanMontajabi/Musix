@@ -10,7 +10,56 @@ Musix is a native Material 3 music player built with C++20/Qt 6 (Quick/QML) that
 
 **Musix is macOS-only from 0.14.0 on.** New features do not need Linux support and are not tested there. The Linux code already in the tree (MPRIS, D-Bus notifications, `windowchrome.cpp`, the XDG paths) stays until it gets in the way, but nothing new has to keep it working.
 
-## Build, run, test
+## The Swift rewrite
+
+Musix is being rewritten in Swift and SwiftUI on the `swift` branch, starting at version 1.0.0. `main` holds the C++/Qt app as released in 0.19.0 and stays as it is until the rewrite replaces it. Everything below about Qt, QML, CMake and `Backend` describes that app: on `swift` it is the reference for behaviour, not the code to extend. The three sections that follow come from ImanMontajabi/Rat and apply to every change on `swift`; the rules in "Working on this machine" apply to both apps and win where they are stricter.
+
+## Mandatory Proven Verification & Non-Regression Policy
+
+These rules apply to every change. A change that does not meet them is not done, whatever its tests say.
+
+- **Never present a feature, bug fix or optimization as done without proven verification.** Every change needs all three, reported in the PR's checklist with the commands and their results:
+  1. **Automated tests:** unit or integration tests for the new behaviour (`scripts/test-swift.sh`; `python3 -I -m unittest discover -s scripts -p 'test_*.py'` for scripts).
+  2. **UI tests** when a change touches views or the state they show: `scripts/test-ui.sh` passes, with new accessibility identifiers and UI tests for new controls. It takes over the keyboard and mouse, so ask the user before each run.
+  3. **Live verification** in the installed Release build (`scripts/build-release.sh`), with the behaviour observed for real: a song that plays to its end, the real server or account, the packaged app under Finder's bare environment (see Releasing, step 3). Use `MUSIX_PROFILE` or, when the real profile is needed, a backup first. If a live check could not be done, the PR says so and the change is not called done.
+- **Zero regression tolerance.** Every bug fix and optimization runs the full existing suites and the PR reports their counts. A failing or newly skipped test blocks the PR until it is fixed, not re-recorded or disabled to pass. A feature of 0.19.0 that the rewrite drops is dropped by a decision the PR names, never by omission.
+- **Resource discipline.** Every PR measures Musix with `scripts/measure-resources.sh 60` (CPU average and peak in %, RSS average and peak in MB) on the installed build before and after the change, under the same conditions (the same song playing, the same window), and reports both. A rise needs a reason in the PR.
+
+## Workflow (mandatory)
+
+GitHub rulesets protect `main`, `swift` and `release`: changes come through a pull request, with no force pushes and no deletion. Administrators can bypass them, and so can anything using the maintainer's sign-in, Claude included: never use that to push directly or to merge past a red check.
+
+- **Branches:** `swift` is integration for the rewrite, `main` is the C++/Qt app, `release` is the stable line. Work on `feat/<name>`, `fix/<name>`, `ci/<name>`, `test/<name>` or `docs/<name>`, branched from an up-to-date `swift`; one logical change per branch. A fix for the C++/Qt app branches from `main` and goes back there.
+- **Changelog fragment:** every branch adds `changelog.d/<slug>.<type>.md` (see `changelog.d/README.md`). `scripts/changelog.py new <type> <slug> "…"` creates one; `scripts/changelog.py check --base origin/swift` is what CI runs. Only a PR that changes nothing for anyone may use the `skip-changelog` label instead.
+- **Version:** the root `Version` file (`X.Y.Z`) is the Swift app's single source of truth and holds the version being developed. `scripts/version.sh set X.Y.Z` writes it and `project.yml`'s `MARKETING_VERSION`; `scripts/version.sh check` fails when they differ.
+- **Pull request:** push the branch and open it with `gh pr create --base swift`, filling in `.github/pull_request_template.md`. Merge only when CI is green.
+- **Releases:** a merge into `swift` publishes a public nightly pre-release once `project.yml` exists. A stable release is a PR into `release`, merged with a merge commit: the release workflow publishes `v<Version>` when `Version` is higher than the last stable tag, then opens a PR into `main` that compiles the fragments into `CHANGELOG.md` and bumps `Version`. Merging into `release` publishes a release: only the user does it.
+
+### TODO, right after `project.yml` lands on `swift`: make CI required
+
+The rulesets require no status checks yet, so that nothing deadlocks while there is no Swift app. That also means GitHub lets a red PR merge, as happened with ImanMontajabi/Rat#74. As soon as the PR that adds `project.yml` has merged and `ci.yml` has passed with real builds, ask the user to approve adding these required checks (source: GitHub Actions) to **Protect swift** and **Protect release**, then delete this section:
+
+- `Build and test` and `Release build and DMG` (`ci.yml`)
+- `Changelog and version` (`changelog.yml`)
+
+Never require `UI tests (informational)`, or `Security audit`: it only runs for some paths, and a required check that does not run blocks the merge for good.
+
+### When the rewrite is ready to replace the C++/Qt app
+
+Merge `swift` into `main` with a merge commit, and in the same change point `nightly.yml` at `main` (its trigger and its gate) and this file at `main` as the integration branch. Give **Protect main** the same required checks, and retire `swift`. From then on the branches are Rat's: `main` integrates, `release` is stable.
+
+## Swift conventions the pipeline relies on
+
+- `project.yml` (XcodeGen) generates `Musix.xcodeproj`, which is never committed. Adding `project.yml` is what switches CI, nightlies and releases on.
+- Sources: `App/`, `AppTests/`, `UITests/` and the Swift package `MusixKit/`. Any other top-level path needs a line in `.gitignore`, which lists what may be committed.
+- Scheme `Musix` builds the app and runs `MusixTests`. Scheme `MusixUITests` runs the UI tests in configuration `UITest`, a debug build with bundle id `com.imanmontajabi.Musix.uitest`, so the user's Musix is never quit and its settings are separate.
+- The Swift app honours `MUSIX_PROFILE` as the C++/Qt app does, and a test build without it refuses to start. UI tests get it in their environment from `scripts/test-ui.sh` and pass it to the app they launch, with `-ApplePersistenceIgnoreState YES`.
+- Snapshot goldens (`AppTests/SnapshotTests.swift`) depend on the display and Xcode: they are skipped when `MUSIX_SKIP_GOLDENS=1`, which CI sets, and compared locally by `scripts/test-ui.sh`.
+- `scripts/test-ui.sh` never changes the keyboard layout. With a non-Latin one it stops, and the user switches.
+
+**CI (`.github/workflows/`):** `ci.yml` runs on every PR (unit tests; a Release build packed into a DMG attached to the run). `changelog.yml` checks the fragment and `Version`; it is separate because a run whose jobs are skipped counts as passed for a required check, so nothing that a label or title edit triggers may contain the build jobs. `ui-tests.yml` is informational. `nightly.yml`, `release.yml` and `security-audit.yml` (Mondays, and PRs that change dependencies or workflows; a PR fails only for what it brings in) do what their headers say. Mac jobs run on GitHub's `xcode-27` image, the only one with the macOS 27 SDK; when it is unavailable, set the repository variable `MACOS_RUNNER` to another image's label. Actions are pinned to commit SHAs with a `# vX.Y.Z` comment. Run `actionlint` and `shellcheck` before pushing a change to workflows or scripts.
+
+## Build, run, test (the C++/Qt app)
 
 ```bash
 ./scripts/setup.sh   # creates ./runtime venv, installs helper/requirements.txt (yt-dlp, ytmusicapi)
@@ -44,7 +93,7 @@ Python, since the system one is too old for the helper.
 - **Launching the app without touching the real profile:** set `MUSIX_PROFILE=<dir>` and pass `--isolated`. The library, caches, runtime copy, settings (an INI file instead of the plist) and QML cache all go under that directory, and the run neither hands off to nor takes the single-instance socket of a Musix that is already running. This is the way to launch the GUI for testing; a second macOS user account does not work, because its processes cannot put windows on this session's screen.
 - `--smoke-test` (in every build, not only diagnostics ones) exercises the running app and exits 0 only if everything worked: the window, a local import through the helper, playback and a seek, the mini player opened three times while playing, the themes and Settings; any QML error from the app's own files fails it. It refuses to run without `MUSIX_PROFILE`. `package-dmg.sh` runs it on the signed bundle and makes no DMG if it fails, so it puts a window on screen for a few seconds during every packaging build.
 
-## Architecture
+## Architecture (the C++/Qt app)
 
 **Two-language split:** the C++/QML app never talks to YouTube directly. `Backend::request()` (src/backend.cpp) spawns `helper/catalog.py` as a one-shot subprocess per call (`python3 helper/catalog.py`, JSON args on stdin, JSON result on stdout, own process group so it can be killed cleanly), using `yt-dlp`/`ytmusicapi` under the hood. `helper/online_artwork.py` similarly resolves Apple Music/MusicBrainz cover art. There is no long-lived server or daemon — one process per request, killed on cancel/timeout (45s normal, 75s for `play`/`prepare`).
 
@@ -139,6 +188,8 @@ already cost something.
   was in fact broken.
 
 ## Releasing
+
+The Swift app is released by `release.yml` (see Workflow). The steps below are the C++/Qt app's; step 3, running the packaged app as Finder does and playing a song to its end, applies to both.
 
 Three releases in a row (V0.12.0, V0.13.0 and the first 0.13.1 build) went out
 with a tag that did not match the build. The steps, in order:
