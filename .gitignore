@@ -17,6 +17,15 @@
 !/assets/
 !/licenses/
 !/shaders/
+# The Swift app. Musix.xcodeproj is generated from project.yml, never committed.
+!/project.yml
+!/Version
+!/CHANGELOG.md
+!/changelog.d/
+!/App/
+!/AppTests/
+!/UITests/
+!/MusixKit/
 
 /src/*
 !/src/*.cpp
@@ -98,6 +107,20 @@ settings.json
 !/CLAUDE.md
 !/SECURITY.md
 !/.github/*.md
+!/CHANGELOG.md
+!/changelog.d/*.md
+
+# Swift build products. The sources are let back in by name, because the private
+# state patterns above match without regard to case on macOS: `credentials*`
+# would drop CredentialsStore.swift.
+.build/
+.swiftpm/
+xcuserdata/
+!/App/**/*.swift
+!/AppTests/**/*.swift
+!/UITests/**/*.swift
+!/MusixKit/Sources/**/*.swift
+!/MusixKit/Tests/**/*.swift
 
 # macOS packaging: the release build, the downloaded and compiled payloads it
 # reuses, and the artifacts it produces.
