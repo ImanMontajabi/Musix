@@ -2,7 +2,11 @@ name: Nightly
 
 # Every merge into swift publishes a pre-release: v<Version>-nightly.<YYYYMMDD>.<short sha>, with the DMG, its
 # SHA-256 and the unreleased notes compiled from changelog.d/ (the fragments stay until a stable release). Only
-# the newest five nightlies are kept. Until project.yml exists it ends with a notice and publishes nothing.
+# the newest five nightlies are kept.
+#
+# It publishes only once the repository variable PUBLISH_NIGHTLIES is "true"; until then, and until project.yml
+# exists, it ends with a notice, started by hand or not. Set it when the user approves Checkpoint 1 (after Phase 1.5 of
+# docs/swift-rewrite-plan.md): gh variable set PUBLISH_NIGHTLIES --body true
 # When the rewrite merges into main and swift is retired, change `swift` to `main` here (twice).
 on:
   push:
@@ -26,6 +30,8 @@ jobs:
 
       - name: Is there a Swift app to publish?
         id: gate
+        env:
+          PUBLISH: ${{ vars.PUBLISH_NIGHTLIES }}
         run: |
           set -euo pipefail
           build=false
@@ -33,6 +39,8 @@ jobs:
             echo "::notice::Nightlies are built from swift, not $GITHUB_REF: nothing to publish."
           elif [ ! -f project.yml ]; then
             echo "::notice::No project.yml on swift yet: nothing to build, and no pre-release is published."
+          elif [ "$PUBLISH" != true ]; then
+            echo "::notice::PUBLISH_NIGHTLIES is not true: the app is not ready for public nightlies, so none is published."
           else
             build=true
           fi
@@ -86,7 +94,9 @@ jobs:
           {
             echo "**Nightly build of \`swift\`** toward Musix $VERSION, commit ${GITHUB_SHA::7}. For testing: not a stable release."
             echo
-            echo "Ad-hoc signed, Apple Silicon, macOS $macos or later. macOS asks before the first launch: System Settings › Privacy & Security › Open Anyway."
+            echo "Requires macOS $macos or later."
+            echo
+            echo "Ad-hoc signed, Apple Silicon. macOS asks before the first launch: System Settings › Privacy & Security › Open Anyway."
             echo
             python3 -I scripts/changelog.py render --level 3 | sed "1s/.*/### Changes since ${LAST:-the first release}/"
             echo

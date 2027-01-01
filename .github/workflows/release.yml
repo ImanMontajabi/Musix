@@ -97,7 +97,10 @@ jobs:
             # The version's CHANGELOG.md section when prepared by hand, else the fragments on this branch.
             python3 -I scripts/changelog.py section "$VERSION" 2>/dev/null || python3 -I scripts/changelog.py render --version "$VERSION"
             echo
-            echo "Ad-hoc signed, Apple Silicon, macOS $macos or later. macOS asks before the first launch: System Settings › Privacy & Security › Open Anyway."
+            # Musix 0.19.1 and later read this line to decide whether to offer the release: keep it on its own.
+            echo "Requires macOS $macos or later."
+            echo
+            echo "Ad-hoc signed, Apple Silicon. macOS asks before the first launch: System Settings › Privacy & Security › Open Anyway."
             echo
             echo "SHA-256 of \`Musix-$VERSION-arm64.dmg\`: \`$sha\`"
           } | sed '1{/^## /d;}' > "$RUNNER_TEMP/notes.md"

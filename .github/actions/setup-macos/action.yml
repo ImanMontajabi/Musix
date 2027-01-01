@@ -1,5 +1,5 @@
 name: Set up the macOS build
-description: Newest stable Xcode, XcodeGen and, for packaging, create-dmg.
+description: The pinned Xcode, XcodeGen and, for packaging, create-dmg.
 
 inputs:
   dmg:
@@ -13,10 +13,17 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        ls -d /Applications/Xcode*.app
-        xcode="$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc|release.candidate' | sort -V | tail -n1)"
+        # The Xcode the app is developed with. The image's default is an older one (27.1, with the 27.0 SDK), and
+        # "the newest" would change under us. Raise this together with the local Xcode.
+        pinned=27.3
+        xcode="/Applications/Xcode_$pinned.app"
+        if [ ! -d "$xcode" ]; then
+          echo "::error::Xcode $pinned is not on this runner. It has: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+          exit 1
+        fi
         sudo xcode-select -s "$xcode"
         xcodebuild -version
+        [ "$(xcodebuild -version | head -n1)" = "Xcode $pinned" ]
         swift --version
 
     - name: Install tools
