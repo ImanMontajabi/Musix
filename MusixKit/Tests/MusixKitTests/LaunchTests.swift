@@ -22,10 +22,14 @@ final class LaunchTests {
 
   deinit { try? FileManager.default.removeItem(at: scratch) }
 
-  private func launch(_ profile: String?, arguments: [String] = [], needsProfile: Bool = false) throws -> Launch {
-    try Launch(
-      arguments: ["Musix"] + arguments, environment: profile.map { ["MUSIX_PROFILE": $0] } ?? [:],
-      needsProfile: needsProfile, folders: folders)
+  private func launch(
+    _ profile: String?, arguments: [String] = [], importing: String? = nil, needsProfile: Bool = false
+  ) throws -> Launch {
+    var environment: [String: String] = [:]
+    environment["MUSIX_PROFILE"] = profile
+    environment["MUSIX_IMPORT_FROM"] = importing
+    return try Launch(
+      arguments: ["Musix"] + arguments, environment: environment, needsProfile: needsProfile, folders: folders)
   }
 
   private func isRefused(_ path: String) -> Bool {
@@ -95,6 +99,13 @@ final class LaunchTests {
     try #require(FileManager.default.fileExists(atPath: other))
     #expect(isRefused(other))
     #expect(isRefused(other + "/inside"))
+  }
+
+  @Test func anIsolatedRunImportsOnlyWhatItIsTold() throws {
+    #expect(try launch("/tmp/p").importSource == nil)
+    #expect(try launch("/tmp/p", importing: "/tmp/copy").importSource?.data.path() == "/tmp/copy/data/")
+    #expect(try launch("/tmp/p", importing: "0.19").importSource?.data.path().hasSuffix("/Sung/sung/") == true)
+    #expect(try launch(nil).importSource != nil)
   }
 
   @Test func theSmokeTestIsAskedForByItsFlag() throws {

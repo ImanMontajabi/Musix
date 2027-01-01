@@ -1,0 +1,74 @@
+import Foundation
+import MusixKit
+import Observation
+
+/// The user's library, in memory and on disk.
+@MainActor @Observable
+final class LibraryModel {
+  enum State: Equatable {
+    case closed
+    case opening
+    case open
+    /// There is a library that cannot be used. Nothing is saved, so that it is still there to be rescued.
+    case failed(String)
+  }
+
+  private(set) var state = State.closed
+  private(set) var library = Library()
+  /// Set when this run took the library over from 0.19.x.
+  private(set) var imported: LegacyImport.Report?
+
+  private let file: LibraryFile
+  private let importing: LegacyImport?
+
+  init(profile: Profile, importSource: LegacyFolders?) {
+    file = LibraryFile(profile: profile)
+    importing = importSource.map { LegacyImport(from: $0, into: profile) }
+  }
+
+  func open() async {
+    guard state == .closed else { return }
+    state = .opening
+    do {
+      let (library, report) = try await Self.read(file, importing)
+      self.library = library
+      imported = report
+      state = .open
+    } catch {
+      state = .failed(Self.text(for: error))
+    }
+  }
+
+  /// Changes the library and saves it. Does nothing while there is none that could be saved.
+  func change(_ body: (inout Library) -> Void) async throws {
+    guard state == .open else { return }
+    body(&library)
+    try await Self.write(library, to: file)
+  }
+
+  @concurrent
+  private static func read(
+    _ file: LibraryFile, _ importing: LegacyImport?
+  ) async throws -> (Library, LegacyImport.Report?) {
+    if let library = try file.load() { return (library, nil) }
+    let (library, report) = try importing?.run().map { ($0.0, $0.1) } ?? (Library(), nil)
+    // Written even when empty: its being there is what says the import is done.
+    try file.save(library)
+    return (library, report)
+  }
+
+  @concurrent
+  private static func write(_ library: Library, to file: LibraryFile) async throws { try file.save(library) }
+
+  private static func text(for error: any Error) -> String {
+    switch error {
+    case LibraryFile.Problem.tooNew:
+      String(localized: "Your library was saved by a newer version of Musix. Update Musix to open it.")
+    case LibraryFile.Problem.unreadable:
+      String(localized: "Your library couldn’t be read. The file has been left as it is.")
+    case LegacyImport.Problem.unreadable:
+      String(localized: "Your library from Musix 0.19 couldn’t be read. It has been left as it is.")
+    default: error.localizedDescription
+    }
+  }
+}

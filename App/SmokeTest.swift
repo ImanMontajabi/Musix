@@ -20,6 +20,8 @@ struct SmokeTest {
         finish("\(destination.rawValue) did not open: the window says \(window.title)")
       }
     }
+    await model.library.open()
+    guard model.library.state == .open else { finish("the library did not open: \(model.library.state)") }
     do {
       // Once on the runtime in the bundle, as on a first launch, and once on the copy made from it.
       try await model.catalogue.checkHelper()
@@ -30,7 +32,8 @@ struct SmokeTest {
     } catch {
       finish("the helper does not work: \(error)")
     }
-    var passed = "window shown, every page opened, helper answered"
+    var passed = "window shown, every page opened, library opened, helper answered"
+    if let report = model.library.imported { passed += ", imported \(report)" }
     if let words = model.launch.smokeSearch {
       model.navigation.selection = .search
       model.search.query = words

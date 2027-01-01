@@ -9,6 +9,7 @@ final class AppModel {
   let helpers: HelperBridge
   let catalogue: Catalogue
   let search: SearchModel
+  let library: LibraryModel
   /// What `AsyncImage` loads covers with: through the app's network settings, and cached in the profile.
   let images: URLSession
 
@@ -18,6 +19,7 @@ final class AppModel {
     let configuration = network.sessionConfiguration()
     configuration.urlCache = URLCache(
       memoryCapacity: 32 << 20, diskCapacity: 256 << 20, directory: launch.profile.cache.appending(path: "images"))
+    library = LibraryModel(profile: launch.profile, importSource: launch.importSource)
     images = URLSession(configuration: configuration)
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     helpers = HelperBridge(
