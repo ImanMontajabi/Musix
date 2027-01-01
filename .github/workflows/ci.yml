@@ -26,8 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # xcode-27 is the only hosted image with the macOS 27 SDK. The MACOS_RUNNER repository variable replaces it
-      # without a pull request when that image is unavailable.
+      # xcode-27 is the only hosted image with the macOS 27 SDK, and the app needs macOS 27, so no other hosted
+      # image can stand in for it. MACOS_RUNNER is for a later image that has that SDK.
       - name: Choose the runner
         id: plan
         env:
@@ -51,6 +51,10 @@ jobs:
 
       - uses: ./.github/actions/setup-macos
         if: hashFiles('project.yml') != ''
+
+      - name: Liquid Glass rules
+        if: hashFiles('project.yml') != ''
+        run: python3 -I scripts/check-glass.py --target 27.0 --strict App MusixKit
 
       - name: Unit tests
         if: hashFiles('project.yml') != ''

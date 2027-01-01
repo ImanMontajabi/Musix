@@ -12,7 +12,7 @@ Musix is a native Material 3 music player built with C++20/Qt 6 (Quick/QML) that
 
 ## The Swift rewrite
 
-Musix is being rewritten in Swift and SwiftUI on the `swift` branch, starting at version 1.0.0. `main` holds the C++/Qt app as released in 0.19.0 and stays as it is until the rewrite replaces it. Everything below about Qt, QML, CMake and `Backend` describes that app: on `swift` it is the reference for behaviour, not the code to extend. The three sections that follow come from ImanMontajabi/Rat and apply to every change on `swift`; the rules in "Working on this machine" apply to both apps and win where they are stricter.
+Musix is being rewritten in Swift and SwiftUI on the `swift` branch, starting at version 1.0.0. `main` holds the C++/Qt app (0.19.x), which gets fixes only until the rewrite replaces it. The approved architecture, phases and features are in `docs/swift-rewrite-plan.md`: read it before starting a phase, and change it only with the user's OK. Phase 1.2's helper bridge must leave its network-settings hook and Phase 1.4's signal chain all its slots, as described there. Everything below about Qt, QML, CMake and `Backend` describes that app: on `swift` it is the reference for behaviour, not the code to extend. The three sections that follow come from ImanMontajabi/Rat and apply to every change on `swift`; the rules in "Working on this machine" apply to both apps and win where they are stricter.
 
 ## Mandatory Proven Verification & Non-Regression Policy
 
@@ -33,11 +33,11 @@ GitHub rulesets protect `main`, `swift` and `release`: changes come through a pu
 - **Changelog fragment:** every branch adds `changelog.d/<slug>.<type>.md` (see `changelog.d/README.md`). `scripts/changelog.py new <type> <slug> "…"` creates one; `scripts/changelog.py check --base origin/swift` is what CI runs. Only a PR that changes nothing for anyone may use the `skip-changelog` label instead.
 - **Version:** the root `Version` file (`X.Y.Z`) is the Swift app's single source of truth and holds the version being developed. `scripts/version.sh set X.Y.Z` writes it and `project.yml`'s `MARKETING_VERSION`; `scripts/version.sh check` fails when they differ.
 - **Pull request:** push the branch and open it with `gh pr create --base swift`, filling in `.github/pull_request_template.md`. Merge only when CI is green.
-- **Releases:** a merge into `swift` publishes a public nightly pre-release once `project.yml` exists. A stable release is a PR into `release`, merged with a merge commit: the release workflow publishes `v<Version>` when `Version` is higher than the last stable tag, then opens a PR into `main` that compiles the fragments into `CHANGELOG.md` and bumps `Version`. Merging into `release` publishes a release: only the user does it.
+- **Releases:** a merge into `swift` publishes a public nightly pre-release once `project.yml` exists and the repository variable `PUBLISH_NIGHTLIES` is `true` (once the user approves Checkpoint 1). A stable release is a PR into `release`, merged with a merge commit: the release workflow publishes `v<Version>` when `Version` is higher than the last stable tag, then opens a PR into `main` that compiles the fragments into `CHANGELOG.md` and bumps `Version`. Merging into `release` publishes a release: only the user does it.
 
 ### TODO, right after `project.yml` lands on `swift`: make CI required
 
-The rulesets require no status checks yet, so that nothing deadlocks while there is no Swift app. That also means GitHub lets a red PR merge, as happened with ImanMontajabi/Rat#74. As soon as the PR that adds `project.yml` has merged and `ci.yml` has passed with real builds, ask the user to approve adding these required checks (source: GitHub Actions) to **Protect swift** and **Protect release**, then delete this section:
+The rulesets require no status checks yet, so that nothing deadlocks while there is no Swift app. That also means GitHub lets a red PR merge, as happened with ImanMontajabi/Rat#74. As soon as the PR that adds `project.yml` has merged and `ci.yml` has passed with real builds, and before Phase 1.2 starts, add these required checks (source: GitHub Actions) to **Protect swift** and **Protect release**, then delete this section:
 
 - `Build and test` and `Release build and DMG` (`ci.yml`)
 - `Changelog and version` (`changelog.yml`)
@@ -48,6 +48,65 @@ Never require `UI tests (informational)`, or `Security audit`: it only runs for 
 
 Merge `swift` into `main` with a merge commit, and in the same change point `nightly.yml` at `main` (its trigger and its gate) and this file at `main` as the integration branch. Give **Protect main** the same required checks, and retire `swift`. From then on the branches are Rat's: `main` integrates, `release` is stable.
 
+## Phase-by-Phase Autonomous Execution Policy (`swift` Rewrite)
+
+Set by the user on 1 January 2027. "Working on this machine" still applies in full, and so does asking the user before each local run of `scripts/test-ui.sh`, which takes over the keyboard and mouse.
+
+Work autonomously across all sub-steps within the active phase on `swift`, stopping only at the five human checkpoints below or when a Hard Stop condition is triggered.
+
+### 1. Autonomous Scope (Execute Without Asking)
+
+Within the currently approved phase, proceed end-to-end without waiting for intermediate confirmation:
+
+- Create short-lived feature branches (`feat/...`, `fix/...`, `ci/...`, `test/...`) off `swift`.
+- Implement all sub-steps of the phase in sequence, run builds, unit tests (`Swift Testing`), and `check_glass.py --target 27.0` (here: `scripts/check-glass.py`).
+- Open PRs into `swift`, wait for all CI checks to pass, and merge them into `swift` once green (never merge a red check).
+- After **Phase 1.1** passes real Swift CI and merges into `swift`, immediately enable required status checks (`Build and test`, `Release build and DMG`, `Changelog and version`) on `Protect swift` and `Protect release` before starting Phase 1.2.
+- Measure and record idle/playback CPU and RSS memory before and after each phase.
+- Keep `nightly.yml` gated (no automatic public pre-releases) until **Checkpoint 1** is approved.
+
+### 2. Hard Stop Conditions (Pause Immediately and Ask)
+
+Stop and report to the user immediately if ANY of the following occurs:
+
+- **Protected branches or public releases:** Never merge into `main` or `release`, create a version tag, or publish a public GitHub Release without explicit sign-off.
+- **macOS / System prompts:** Any Keychain dialog, Accessibility/TCC permission prompt, or local UI test requiring human keyboard-layout verification (never alter system settings or keyboard layouts).
+- **CI or environment outage:** GitHub `xcode-27` runner outage, unresolvable SDK mismatch, or a test failure that persists after 2 disciplined fix attempts (never weaken assertions or skip failing tests to force green).
+- **External account / secret dependency:** Missing GitHub secrets (e.g., Telegram API ID/hash) or any action requiring user login/2FA.
+- **Architecture deviation:** Any discovery that requires dropping an approved feature, changing the `0600` secret model, or modifying the user's live `0.19.x` library directory (must remain read-only during import).
+
+### 3. Network, IP & Machine Safety Guardrails
+
+- **No high-volume live YouTube loops:** Never run repeated live YouTube download loops or stress tests against the user's IP (risk of bot-check blocks). Use local fixtures/mocks for retry, 403-handling, and stress tests; limit live YouTube verification to at most 3–5 real requests per checkpoint gate.
+- **Isolated test data:** Always run tests against scratch profiles and copies of the library; never write to the user's production `0.19.x` data directory.
+- **Stay with long-running tasks:** Never end a turn while a build, gate, or monitor is still running unless explicitly handing off to the user.
+
+### 4. The 5 Human Checkpoints
+
+Complete all automated checks for the phase, build a runnable `.app`/`.dmg` from the tip of `swift`, and stop with a concise Checkpoint Report for hands-on review:
+
+1. **Checkpoint 1 — End of Phase 1 (1.1–1.5): Foundation & Core Playback**
+   - Verify: Real macOS 27 Liquid Glass appearance (light/dark, glass intensity slider, Reduce Transparency), read-only import of `0.19.x` library, `AVAudioEngine` playback of local files and a full YouTube track from the Finder-style DMG, media keys, and headphone disconnect handling.
+   - Unlock upon approval: Re-enable automated `nightly.yml` builds and start Phase 2.
+2. **Checkpoint 2 — End of Phase 2: Online Sources**
+   - Verify: Live Telegram sign-in, source selection, incremental refresh/full resync, lazy covers, progressive streaming, Keep Offline, plus Subsonic and Jellyfin playback.
+3. **Checkpoint 3 — End of Phase 3: Full `0.19.1` Parity**
+   - Verify: Mini Player, Pin on top (`⌘⇧T`) across Spaces and fullscreen apps, Control Center, ListenBrainz retry queue, gapless/crossfade, lyrics, playlists, undo, and type-to-jump.
+4. **Checkpoint 4 — End of Phase 4: Selected Sung Features**
+   - Verify: Real-ear listening of 10-band per-output EQ, Rooms, Crossfeed, speed/pitch presets, and LUFS loudness/limiter; visual feel of Flow backdrop, 4 Mini Player shapes, word-level lyrics, Menu Bar controller, proxy forwarding to Python helpers, smart playlists/stars, Discover, and App Intents.
+5. **Checkpoint 5 — End of Phase 5: `v1.0.0` Release Gate**
+   - Verify: Final performance/CPU/RSS delta, accessibility audit, warm/cold DMG match, and release notes before merging into `release`, retiring `swift` into `main`, and publishing `v1.0.0`.
+
+### 5. Mandatory Checkpoint Report Format
+
+Every checkpoint handoff must contain:
+
+1. **Completed scope & merged PRs** (commit SHAs on `swift`).
+2. **Automated verification summary** (unit tests, `check_glass.py`, CI status, CPU/RSS delta).
+3. **Exact launch command** to test the built app in an isolated profile without touching `0.19.x`.
+4. **Short hands-on checklist** (3–6 specific things to see/hear on real hardware).
+5. **Known gaps or unverified hardware paths** (explicitly stated—never implied as tested).
+
 ## Swift conventions the pipeline relies on
 
 - `project.yml` (XcodeGen) generates `Musix.xcodeproj`, which is never committed. Adding `project.yml` is what switches CI, nightlies and releases on.
@@ -57,7 +116,7 @@ Merge `swift` into `main` with a merge commit, and in the same change point `nig
 - Snapshot goldens (`AppTests/SnapshotTests.swift`) depend on the display and Xcode: they are skipped when `MUSIX_SKIP_GOLDENS=1`, which CI sets, and compared locally by `scripts/test-ui.sh`.
 - `scripts/test-ui.sh` never changes the keyboard layout. With a non-Latin one it stops, and the user switches.
 
-**CI (`.github/workflows/`):** `ci.yml` runs on every PR (unit tests; a Release build packed into a DMG attached to the run). `changelog.yml` checks the fragment and `Version`; it is separate because a run whose jobs are skipped counts as passed for a required check, so nothing that a label or title edit triggers may contain the build jobs. `ui-tests.yml` is informational. `nightly.yml`, `release.yml` and `security-audit.yml` (Mondays, and PRs that change dependencies or workflows; a PR fails only for what it brings in) do what their headers say. Mac jobs run on GitHub's `xcode-27` image, the only one with the macOS 27 SDK; when it is unavailable, set the repository variable `MACOS_RUNNER` to another image's label. Actions are pinned to commit SHAs with a `# vX.Y.Z` comment. Run `actionlint` and `shellcheck` before pushing a change to workflows or scripts.
+**CI (`.github/workflows/`):** `ci.yml` runs on every PR (unit tests; a Release build packed into a DMG attached to the run). `changelog.yml` checks the fragment and `Version`; it is separate because a run whose jobs are skipped counts as passed for a required check, so nothing that a label or title edit triggers may contain the build jobs. `ui-tests.yml` is informational. `nightly.yml`, `release.yml` and `security-audit.yml` (Mondays, and PRs that change dependencies or workflows; a PR fails only for what it brings in) do what their headers say. Mac jobs run on GitHub's `xcode-27` image, the only one with the macOS 27 SDK, and use the Xcode pinned in `.github/actions/setup-macos` (27.3, the local one; raise both together). No other hosted image can build a macOS 27 app, so while that image is down its jobs wait: `MACOS_RUNNER` is for a later image that has the SDK, not a way around an outage. Nightlies publish only when the repository variable `PUBLISH_NIGHTLIES` is `true`, which is set when the user approves Checkpoint 1. Release notes keep "Requires macOS X or later." on a line of its own, because 0.19.1 and later read it to decide whether to offer the release. CI also runs `scripts/check-glass.py --target 27.0 --strict`; it does not see `.glass` buttons on a glass bar or `.secondary` text on glass, so review looks for those. Actions are pinned to commit SHAs with a `# vX.Y.Z` comment. Run `actionlint` and `shellcheck` before pushing a change to workflows or scripts.
 
 ## Build, run, test (the C++/Qt app)
 
