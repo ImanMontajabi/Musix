@@ -39,6 +39,8 @@ struct ListeningTracker {
         self.play = Play(
           track: track, beginning: state.beginnings, since: now, last: state, seenAt: now, toldAt: now)
         reports.append((track, .started))
+        // Taken up where it was left.
+        if state.position >= 1 { reports.append((track, .at(state.position, isPaused: false))) }
       }
       return reports
     }

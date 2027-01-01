@@ -103,6 +103,10 @@ final class AppModel {
       // The stack forgets what is on it while it takes up another root.
       try? await Task.sleep(for: .milliseconds(300))
       navigation.path = [.album(album.id)]
+    } else if page == "server-playlist", let account = servers.accounts.first?.id {
+      navigation.selection = .servers
+      guard let page = try? await servers.browse(.playlists, on: account), let playlist = page.items.first else { return }
+      navigation.path = [.server(playlist)]
     } else if page == "playlist", let playlist = library.library.playlists.last {
       navigation.selection = .playlists
       try? await Task.sleep(for: .milliseconds(300))

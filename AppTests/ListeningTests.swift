@@ -45,6 +45,12 @@ struct ListeningTests {
     #expect(tracker.stop().isEmpty)
   }
 
+  @Test mutating func aSongTakenUpInTheMiddleSaysWhere() {
+    state.phase = .playing
+    state.position = 42
+    #expect(look() == [.started, .at(42, isPaused: false)])
+  }
+
   @Test mutating func aJumpOrAWaitIsNotListening() {
     state.phase = .playing
     _ = look()

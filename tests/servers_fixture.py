@@ -135,12 +135,18 @@ def jellyfin(binary, root, music, password):
                 for kind in ('MusicAlbum', 'MusicArtist', 'Audio')]}}, headers)
         query = urllib.parse.urlencode({
             'userId': login['User']['Id'], 'recursive': 'true', 'includeItemTypes': 'Audio', 'limit': 100})
-        until('Jellyfin’s library', lambda: len(
-            request(f'{base}/Items?{query}', headers=headers)['Items']) >= len(SONGS))
-        # The songs are there before their tags are.
-        until('Jellyfin’s scan', lambda: all(
-            task['State'] == 'Idle' for task in request(f'{base}/ScheduledTasks', headers=headers)
-            if task['Key'] == 'RefreshLibrary'))
+
+        def scanned():
+            scan = next(task for task in request(f'{base}/ScheduledTasks', headers=headers) if task['Key'] == 'RefreshLibrary')
+            if scan['State'] != 'Idle':
+                return False
+            # The songs are there before their tags are, so only what an ended scan leaves counts. One that began before
+            # the library was there finds nothing, and no other follows by itself.
+            if len(request(f'{base}/Items?{query}', headers=headers)['Items']) >= len(SONGS):
+                return True
+            request(f'{base}/Library/Refresh', {}, headers)
+            return False
+        until('Jellyfin’s library', scanned, 60)
     except BaseException:
         server.kill()
         raise
