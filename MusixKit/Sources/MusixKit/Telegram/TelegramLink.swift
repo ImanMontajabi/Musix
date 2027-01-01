@@ -45,7 +45,7 @@ public actor TelegramLink {
   /// What a job says before it is done: a page of a sync, or how far it is.
   typealias Listener = @Sendable (_ event: String, _ message: JSONValue) -> Void
 
-  let states: AsyncStream<State>
+  nonisolated let states: AsyncStream<State>
   private let coming: AsyncStream<State>.Continuation
   private let bridge: HelperBridge
   private let environment: [String: String]?
@@ -164,7 +164,8 @@ public actor TelegramLink {
   /// Sends one request and waits for its answer. One with a job can be cancelled, and says how it is getting on.
   @discardableResult
   func ask(
-    _ command: String, _ fields: [String: JSONValue] = [:], job: Int? = nil, listener: Listener? = nil
+    _ command: String, _ fields: [String: JSONValue] = [:], job: Int? = nil, listener: Listener? = nil,
+    whenSent: (@Sendable () -> Void)? = nil
   ) async throws -> JSONValue {
     guard environment != nil else { throw TelegramError.unavailable }
     guard child != nil else { throw TelegramError.noReply }
@@ -180,6 +181,7 @@ public actor TelegramLink {
       try await withCheckedThrowingContinuation { continuation in
         replies[number] = continuation
         send(request, number)
+        whenSent?()
       }
     } onCancel: {
       if let job { Task { await self.cancel(job) } }

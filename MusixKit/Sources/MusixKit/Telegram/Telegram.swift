@@ -194,6 +194,7 @@ public final class Telegram {
     let mark = inFull ? nil : source.mark
     let (rows, coming) = AsyncStream<(String, JSONValue)>.makeStream()
     var songs: [Track] = []
+    // Let go of before the source is done: whoever sees that it is can refresh it again at once.
     await link.hold()
     do {
       try await link.whenReady()
@@ -210,16 +211,17 @@ public final class Telegram {
       }()
       for await (event, message) in rows { hear(event, message, source, &songs) }
       let reply = try await asked
+      await link.release()
       finish(source, songs, wasIncremental: mark != nil, reply)
     } catch {
       coming.finish()
+      await link.release()
       // What arrived is kept, but not taken for all there is.
       if !songs.isEmpty { put(songs, of: source, isAll: false, isNewOnly: mark != nil) }
       if !(error is CancellationError), !Task.isCancelled {
         activities[key] = .failed(error as? TelegramError ?? .noReply)
       }
     }
-    await link.release()
   }
 
   private func hear(_ event: String, _ message: JSONValue, _ source: TelegramSource, _ songs: inout [Track]) {

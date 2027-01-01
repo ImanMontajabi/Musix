@@ -10,8 +10,13 @@ public final class SongStream: Sendable {
   private let fragments: FragmentedMP4?
   private let task: Task<Void, Never>
   private let folder: URL
+  private let lease: (any AnyObject & Sendable)?
 
-  private init(length: Double, file: PartialFile, fragments: FragmentedMP4?, task: Task<Void, Never>, folder: URL) {
+  private init(
+    length: Double, file: PartialFile, fragments: FragmentedMP4?, task: Task<Void, Never>, folder: URL,
+    lease: (any AnyObject & Sendable)?
+  ) {
+    self.lease = lease
     self.length = length
     self.file = file
     self.fragments = fragments
@@ -27,10 +32,11 @@ public final class SongStream: Sendable {
   /// Returns as soon as enough is there to know what it is and how long.
   ///
   /// `folder` is the stream's own. `length` is what the source says, for a format that does not know itself before its
-  /// end. `whenWhole` may move the file away.
+  /// end. `whenWhole` may move the file away. `lease` is let go of together with the stream.
   static func open(
     in folder: URL, session: URLSession, length: Double? = nil, pauses: [Double] = SongDownload.pauses,
-    address: @escaping SongDownload.Address, whenWhole: @escaping @Sendable (URL) async -> Void = { _ in }
+    address: @escaping SongDownload.Address, whenWhole: @escaping @Sendable (URL) async -> Void = { _ in },
+    lease: (any AnyObject & Sendable)? = nil
   ) async throws -> SongStream {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     do {
@@ -42,7 +48,8 @@ public final class SongStream: Sendable {
       do {
         let (found, fragments) = try await look(at: file)
         return SongStream(
-          length: found ?? length ?? 0, file: file, fragments: fragments, task: task, folder: folder)
+          length: found ?? length ?? 0, file: file, fragments: fragments, task: task, folder: folder,
+          lease: lease)
       } catch {
         task.cancel()
         throw error
