@@ -47,6 +47,7 @@ struct MusixApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
   var model: AppModel?
+  private var isClosing = false
 
   // Here and not in the window's own task: a window that never opens is one of the things the smoke test looks for.
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -55,11 +56,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if model.launch.isSmokeTest {
         await SmokeTest(model: model).run()
       } else {
-        async let library: Void = model.library.open()
-        await model.helpers.prepare(updatingResolver: true)
-        await library
+        async let preparing: Void = model.helpers.prepare(updatingResolver: true)
+        await model.open()
+        model.nowPlaying.start()
+        await preparing
       }
     }
+  }
+
+  /// Waits for the place in the song and the library to be saved.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let model, model.library.state == .open, !isClosing else { return .terminateNow }
+    isClosing = true
+    Task {
+      await model.close()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
   }
 
   // The helpers have sessions of their own, so nothing else ends them.

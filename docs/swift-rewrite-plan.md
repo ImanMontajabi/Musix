@@ -37,15 +37,17 @@ Both are built in Phase 1 with nothing behind them, so that Phase 4 fills them i
 ### Phase 1.4: the signal chain (for EQ, rooms, crossfeed, speed and loudness)
 
 ```
-deck A: player → speed/pitch (5) → per-song gain and fade ┐
-                                                          ├ mix → EQ (1) → room (2) → crossfeed (3) → loudness, limiter (7) → output
-deck B: player → speed/pitch (5) → per-song gain and fade ┘
+file → decode → speed/pitch (5) → per-song gain → deck A: player → fade ┐
+                                                                        ├ mix → EQ (1) → room (2) → crossfeed (3) → loudness, limiter (7) → output
+file → decode → speed/pitch (5) → per-song gain → deck B: player → fade ┘
 ```
 
 - One type owns the graph, and every slot exists from the first version, bypassed. Turning an effect on changes a
   node's parameters or its bypass; it never rewires a running engine, which can click or drop audio.
-- Speed and pitch sit on each deck, because in a crossfade the two songs can have different speeds. Position, lyrics,
-  scrobbling and the crossfade point count the song's time, not the clock's.
+- Speed, pitch and the song's gain are applied while decoding (`SongReader`, `TempoStage`), not by a node in the graph.
+  `AVAudioUnitTimePitch` reads thousands of frames ahead even when bypassed: in the graph it made a pause play on, a
+  seek start with silence, and the player's clock run ahead of the song. Each song has its own, so in a crossfade the
+  two can differ. Position, lyrics, scrobbling and the crossfade point count the song's time, not the clock's.
 - The limiter is last, so nothing an earlier slot adds can clip. Visualizers tap the signal after it.
 - EQ is kept per output device, and crossfeed is for headphones, so the chain is told which output it plays to by
   the same watcher that handles disconnects. A device change rebuilds the graph for the new format and restores the

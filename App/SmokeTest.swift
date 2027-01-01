@@ -1,3 +1,4 @@
+import AVFAudio
 import AppKit
 import MusixKit
 
@@ -20,7 +21,7 @@ struct SmokeTest {
         finish("\(destination.rawValue) did not open: the window says \(window.title)")
       }
     }
-    await model.library.open()
+    await model.open()
     guard model.library.state == .open else { finish("the library did not open: \(model.library.state)") }
     do {
       // Once on the runtime in the bundle, as on a first launch, and once on the copy made from it.
@@ -33,6 +34,7 @@ struct SmokeTest {
       finish("the helper does not work: \(error)")
     }
     var passed = "window shown, every page opened, library opened, helper answered"
+    passed += await playback()
     if let report = model.library.imported { passed += ", imported \(report)" }
     if let words = model.launch.smokeSearch {
       model.navigation.selection = .search
@@ -45,6 +47,51 @@ struct SmokeTest {
       passed += ", \(items.count) songs found, first \(first.title) by \(first.artist)"
     }
     finish(nil, passed)
+  }
+
+  /// Two short files, muted, through the real output: playing, seeking, and going on to the next by itself.
+  private func playback() async -> String {
+    guard AudioEngine.hasOutput else { return ", playback SKIPPED: this machine has no sound output" }
+    let player = model.player
+    let folder = model.launch.profile.cache.appending(path: "smoke-test", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let tracks = try ["one", "two"].map { name in
+        let url = folder.appending(path: "\(name).m4a")
+        try writeTone(to: url, seconds: 12)
+        return Track(id: "smoke-\(name)", origin: .file(path: url.path(percentEncoded: false), stamp: ""), title: name)
+      }
+      player.setVolume(0)
+      player.play(tracks)
+    } catch { finish("no test sound could be written: \(error)") }
+    guard await eventually({ player.phase == .playing && player.position > 1 }) else {
+      finish("nothing played: \(player.phase), \(player.position) s, \(player.problem ?? "no problem reported")")
+    }
+    player.seek(to: 10.5)
+    guard await eventually({ player.position > 10.6 || player.current?.title == "two" }) else {
+      finish("seeking stopped at \(player.position) s")
+    }
+    guard await eventually({ player.current?.title == "two" && player.position > 0.5 }) else {
+      finish("the next song did not follow: \(player.current?.title ?? "none") at \(player.position) s")
+    }
+    player.pause()
+    return ", played, sought and went on to the next song"
+  }
+
+  private func writeTone(to url: URL, seconds: Double) throws {
+    let file = try AVAudioFile(
+      forWriting: url,
+      settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2])
+    let frames = AVAudioFrameCount(seconds * 44_100)
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames),
+      let channels = buffer.floatChannelData
+    else { return }
+    buffer.frameLength = frames
+    for frame in 0..<Int(frames) {
+      for channel in 0..<2 { channels[channel][frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 44_100) * 0.2) }
+    }
+    try file.write(from: buffer)
   }
 
   private func window() async -> NSWindow? {

@@ -18,6 +18,9 @@ final class LibraryModel {
   /// Set when this run took the library over from 0.19.x.
   private(set) var imported: LegacyImport.Report?
 
+  private(set) var saveProblem: String?
+
+  @ObservationIgnored private var saving: Task<Void, Never>?
   private let file: LibraryFile
   private let importing: LegacyImport?
 
@@ -39,11 +42,26 @@ final class LibraryModel {
     }
   }
 
-  /// Changes the library and saves it. Does nothing while there is none that could be saved.
-  func change(_ body: (inout Library) -> Void) async throws {
+  /// Changes the library, and saves it a moment later, together with whatever else changes until then. Does nothing
+  /// while there is no library that could be saved.
+  func change(_ body: (inout Library) -> Void) {
     guard state == .open else { return }
     body(&library)
-    try await Self.write(library, to: file)
+    guard saving == nil else { return }
+    saving = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1))
+      await self?.flush()
+    }
+  }
+
+  /// Saves now what is still to be saved.
+  func flush() async {
+    guard saving != nil else { return }
+    saving = nil
+    do {
+      try await Self.write(library, to: file)
+      saveProblem = nil
+    } catch { saveProblem = String(localized: "Couldn’t save your library: \(error.localizedDescription)") }
   }
 
   @concurrent
