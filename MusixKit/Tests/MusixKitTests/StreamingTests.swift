@@ -13,14 +13,38 @@ enum Fixture {
 
 extension Samples {
   /// The next `most`, left and right, or everything to the end.
-  func collect(_ most: Int = .max, chunk: AVAudioFrameCount = 5000) throws -> [[Float]] {
+  func collect(_ most: Int = .max, chunk: AVAudioFrameCount = 5000, each: () -> Void = {}) throws -> [[Float]] {
     var result: [[Float]] = [[], []]
     while result[0].count < most, let buffer = try read(min(chunk, AVAudioFrameCount(clamping: most - result[0].count))) {
       for channel in 0..<2 {
         result[channel] += UnsafeBufferPointer(start: buffer.floatChannelData![channel], count: Int(buffer.frameLength))
       }
+      each()
     }
     return result
+  }
+}
+
+/// Reads a stream on a thread of its own, as the app does. Reading waits for the server, and a test that did so on one of
+/// Swift's few threads could take the last one from the download it waits for.
+private final class Listener: @unchecked Sendable {
+  private let samples: any Samples
+
+  init(_ stream: SongStream) async throws {
+    samples = try await Self.apart { Box(try stream.samples(stream.reading())) }.samples
+  }
+
+  func seek(to frame: AVAudioFramePosition) async throws { try await Self.apart { try self.samples.seek(to: frame) } }
+  /// `each` hears about every piece of 5000.
+  func collect(_ most: Int = .max, each: @escaping @Sendable () -> Void = {}) async throws -> [[Float]] {
+    try await Self.apart { try self.samples.collect(most, each: each) }
+  }
+
+  private struct Box: @unchecked Sendable { let samples: any Samples; init(_ samples: any Samples) { self.samples = samples } }
+  private static func apart<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+      Thread.detachNewThread { continuation.resume(with: Result(catching: body)) }
+    }
   }
 }
 
@@ -130,8 +154,8 @@ struct SongStreamTests {
     let start = ContinuousClock.now
     let stream = try await folder.stream(server)
     #expect(abs(stream.length - rate) < 0.01, "three hours, to the frame: \(stream.length)")
-    let samples = try stream.samples(stream.reading())
-    #expect(try samples.collect(44_100)[0].count == 44_100)
+    let samples = try await Listener(stream)
+    #expect(try await samples.collect(44_100)[0].count == 44_100)
     #expect(ContinuousClock.now - start < .seconds(3))
     #expect(server.bytes < data.count / 50, "\(server.bytes) of \(data.count)")
   }
@@ -139,14 +163,17 @@ struct SongStreamTests {
   @Test func aSeekFetchesOnlyWhatItNeeds() async throws {
     let data = Fixture.long(times: 900)
     let server = try await SongServer(data) { $0.bytesPerSecond = 400_000 }
-    let stream = try await folder.stream(server), samples = try stream.samples(stream.reading())
+    let stream = try await folder.stream(server), samples = try await Listener(stream)
     let one = try FileSamples(Fixture.url("whole.m4a")).collect()
     for times in [600, 50, 899] {
-      let before = server.bytes
-      try samples.seek(to: AVAudioFramePosition(times * 530_432 + 200_000))
-      #expect(difference(try samples.collect(40_000)[0], one[0][200_000...]) < same)
-      #expect(server.bytes - before < 400_000, "\(server.bytes - before)")
+      let before = server.requests.count, place = data.count / 900 * times
+      try await samples.seek(to: AVAudioFramePosition(times * 530_432 + 200_000))
+      #expect(difference(try await samples.collect(40_000)[0], one[0][200_000...]) < same)
+      let asked = server.requests.dropFirst(before).map(\.from)
+      #expect(asked.contains { abs($0 - place) < 100_000 }, "\(asked), for \(place)")
     }
+    // Time passes while it listens, and the rest keeps coming; but what lies between was not fetched to get there.
+    #expect(server.bytes < data.count / 10)
   }
 
   @Test func itEndsUpWholeWhateverOrderItCameIn() async throws {
@@ -156,9 +183,9 @@ struct SongStreamTests {
       let all = try? Data(contentsOf: url)
       kept.withLock { $0 = all }
     }
-    let samples = try stream.samples(stream.reading())
-    try samples.seek(to: 530_432 * 15)
-    _ = try samples.collect(1000)
+    let samples = try await Listener(stream)
+    try await samples.seek(to: 530_432 * 15)
+    _ = try await samples.collect(1000)
     server.change { $0.heldFrom = .max }
     #expect(await until { kept.withLock { $0 != nil } })
     #expect(kept.withLock { $0 } == data)
@@ -174,7 +201,7 @@ struct SongStreamTests {
       asked.withLock { $0.append(refusals) }
       return server.address("\(refusals)")
     }
-    #expect(try stream.samples(stream.reading()).collect()[0].count == Fixture.frames)
+    #expect(try await Listener(stream).collect()[0].count == Fixture.frames)
     #expect(asked.withLock { $0 } == [0, 1, 2])
   }
 
@@ -185,7 +212,7 @@ struct SongStreamTests {
       if refusals == 1 { throw StreamError.notStreamable }
       return server.address("\(refusals)")
     }
-    #expect(try stream.samples(stream.reading()).collect(1000)[0].count == 1000)
+    #expect(try await Listener(stream).collect(1000)[0].count == 1000)
     #expect(server.requests.map(\.path) == ["0", "2"])
   }
 
@@ -213,26 +240,26 @@ struct SongStreamTests {
       }
       return server.address("\(count)")
     }
-    let samples = try stream.samples(stream.reading())
-    _ = try samples.collect(1000)
+    let samples = try await Listener(stream)
+    _ = try await samples.collect(1000)
     server.change {
       $0.refused = ["1": 403]
       $0.heldFrom = .max
     }
-    try samples.seek(to: 530_432 * 150)
-    #expect(try samples.collect(50_000)[0].count == 50_000)
+    try await samples.seek(to: 530_432 * 150)
+    #expect(try await samples.collect(50_000)[0].count == 50_000)
     #expect(asked.withLock { $0 } == [0, 0])
   }
 
   @Test func anotherRecordingUnderTheNewAddressIsNotMixedIn() async throws {
     let server = try await SongServer(Fixture.long(times: 200)) { $0.heldFrom = 100_000 }
-    let stream = try await folder.stream(server), samples = try stream.samples(stream.reading())
-    _ = try samples.collect(1000)
+    let stream = try await folder.stream(server), samples = try await Listener(stream)
+    _ = try await samples.collect(1000)
     server.replace(with: Fixture.long(times: 201))
     server.change { $0.heldFrom = .max }
-    #expect(throws: StreamError.changed) {
-      try samples.seek(to: 530_432 * 150)
-      _ = try samples.collect(50_000)
+    await #expect(throws: StreamError.changed) {
+      try await samples.seek(to: 530_432 * 150)
+      _ = try await samples.collect(50_000)
     }
   }
 
@@ -245,7 +272,7 @@ struct SongStreamTests {
       $0.hangUps = 5
     }
     let stream = try await folder.stream(server)
-    #expect(try stream.samples(stream.reading()).collect()[0].count == 530_432 * 10)
+    #expect(try await Listener(stream).collect()[0].count == 530_432 * 10)
     #expect(await until { stream.portion == 1 })
     #expect(server.bytes < data.count + 5 * 90_000)
   }
@@ -253,18 +280,16 @@ struct SongStreamTests {
   @Test func whatHasComeIsPlayedEvenIfNoMoreDoes() async throws {
     let server = try await SongServer(Fixture.long(times: 10)) { $0.brokenAt = 200_000 }
     let stream = try await folder.stream(server)
-    let samples = try stream.samples(stream.reading())
-    var heard = 0
-    #expect(throws: StreamError.lost) {
-      while let part = try samples.read(4096) { heard += Int(part.frameLength) }
-    }
-    #expect(heard > 530_432, "more than one of the ten")
+    let samples = try await Listener(stream)
+    let heard = Mutex(0)
+    await #expect(throws: StreamError.lost) { try await samples.collect { heard.withLock { $0 += 1 } } }
+    #expect(heard.withLock { $0 } * 5000 > 530_432, "more than one of the ten")
   }
 
   @Test func aServerWithoutRangesIsReadFromTheStart() async throws {
     let server = try await SongServer(Fixture.data("fragments.m4a")) { $0.knowsRanges = false }
     let stream = try await folder.stream(server)
-    #expect(try stream.samples(stream.reading()).collect()[0].count == Fixture.frames)
+    #expect(try await Listener(stream).collect()[0].count == Fixture.frames)
   }
 
   @Test func withoutASizeItCannotBeStreamed() async throws {
@@ -287,7 +312,7 @@ struct SongStreamTests {
     let server = try await SongServer(Fixture.long(times: 300)) { $0.bytesPerSecond = 200_000 }
     do {
       let stream = try await folder.stream(server)
-      _ = try stream.samples(stream.reading()).collect(1000)
+      _ = try await Listener(stream).collect(1000)
     }
     #expect(await until { (try? FileManager.default.contentsOfDirectory(atPath: folder.url.path).isEmpty) ?? false })
     try await Task.sleep(for: .milliseconds(200))
@@ -302,15 +327,15 @@ struct SongStreamTests {
   @Test func anyFormatMacOSReadsCanBeStreamed() async throws {
     let whole = try FileSamples(Fixture.url("whole.m4a")).collect()
     let server = try await SongServer(Fixture.data("whole.m4a")), stream = try await folder.stream(server)
-    let samples = try stream.samples(stream.reading())
+    let samples = try await Listener(stream)
     #expect(abs(stream.length - 530_432 / 44_100) < 0.001)
-    #expect(difference(try samples.collect()[0], whole[0]) < same)
-    try samples.seek(to: 300_001)
-    #expect(difference(try samples.collect(20_000)[0], whole[0][300_001...]) < same)
+    #expect(difference(try await samples.collect()[0], whole[0]) < same)
+    try await samples.seek(to: 300_001)
+    #expect(difference(try await samples.collect(20_000)[0], whole[0][300_001...]) < same)
 
     let mp3 = try await folder.stream(try await SongServer(Fixture.data("song.mp3")), length: 12)
     #expect(mp3.length == 12, "it cannot know by itself before its end")
-    let heard = try mp3.samples(mp3.reading()).collect()[0].count
+    let heard = try await Listener(mp3).collect()[0].count
     #expect(abs(heard - 529_200) < 3000, "\(heard)")
   }
 }
