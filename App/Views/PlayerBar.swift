@@ -21,6 +21,9 @@ struct PlayerBar: View {
         SideButtons(track: track, showsQueue: $showsQueue)
       }
     }
+    // The same whether the volume is there or not. If the bar asked for another width when it goes, the page and the
+    // queue would be laid out anew, which can bring it back, and AppKit ends an app whose window never settles.
+    .frame(minWidth: 512, idealWidth: 512, maxWidth: .infinity)
     // Not ViewThatFits, which would measure all of it again each time the position moves. The volume goes because it
     // also has keys, a menu and the Mac's own.
     .onGeometryChange(for: Bool.self) { $0.size.width > 700 } action: { hasRoomForVolume = $0 }

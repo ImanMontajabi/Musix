@@ -35,7 +35,7 @@ struct SmokeTest {
       finish("the helper does not work: \(error)")
     }
     var passed = "window shown, every page opened, library opened, helper answered"
-    passed += await playback()
+    passed += await playback(in: window)
     if let report = model.library.imported { passed += ", imported \(report)" }
     if let words = model.launch.smokeSearch {
       model.navigation.selection = .search
@@ -52,7 +52,7 @@ struct SmokeTest {
   }
 
   /// Two short files, muted, through the real output: playing, seeking, and going on to the next by itself.
-  private func playback() async -> String {
+  private func playback(in window: NSWindow) async -> String {
     guard AudioEngine.hasOutput else { return ", playback SKIPPED: this machine has no sound output" }
     let player = model.player
     let folder = model.launch.profile.cache.appending(path: "smoke-test", directoryHint: .isDirectory)
@@ -65,6 +65,9 @@ struct SmokeTest {
         return Track(id: "smoke-\(name)", origin: .file(path: url.path(percentEncoded: false), stamp: ""), title: name)
       }
       player.setVolume(0)
+      // The size on a small screen, where the player bar has just room for everything when it appears.
+      window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1024, height: 674)), display: true)
+      model.navigation.selection = .songs
       player.play(tracks)
     } catch { finish("no test sound could be written: \(error)") }
     guard await eventually({ player.phase == .playing && player.position > 1 }) else {
@@ -77,8 +80,28 @@ struct SmokeTest {
     guard await eventually({ player.current?.title == "two" && player.position > 0.5 }) else {
       finish("the next song did not follow: \(player.current?.title ?? "none") at \(player.position) s")
     }
+    await resize(window)
     player.pause()
-    return ", played, sought and went on to the next song"
+    return ", played, sought and went on to the next song, every window width laid out"
+  }
+
+  /// The player bar at every width, appearing and being resized, with and without the queue beside it. A view that changes the smallest size it can
+  /// have while the window is being laid out makes AppKit raise an exception, which ends the app here.
+  private func resize(_ window: NSWindow) async {
+    let before = window.frame
+    for showsQueue in [false, true] {
+      model.navigation.showsQueue = showsQueue
+      try? await Task.sleep(for: .milliseconds(300))
+      let widths = Array(stride(from: window.minSize.width, through: max(before.width, 1200), by: 10))
+      for (step, width) in (widths + widths.reversed()).enumerated() {
+        // Another page makes the bar anew.
+        if step.isMultiple(of: 3) { model.navigation.selection = Destination.allCases[step % Destination.allCases.count] }
+        window.setFrame(NSRect(origin: before.origin, size: NSSize(width: width, height: before.height)), display: true)
+        try? await Task.sleep(for: .milliseconds(15))
+      }
+    }
+    model.navigation.showsQueue = false
+    window.setFrame(before, display: true)
   }
 
   private func playThrough(_ items: [CatalogueItem]) async -> String {
