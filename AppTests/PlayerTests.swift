@@ -78,6 +78,13 @@ nonisolated private struct TestFiles: SongFiles {
 
 @MainActor
 final class PlayerSetup {
+  /// Without credentials, so it starts nothing.
+  let telegram = Telegram(
+    bridge: HelperBridge(
+      payload: HelperPayload(resources: URL(filePath: "/nowhere")),
+      profile: Profile(isolatedAt: URL(filePath: "/nowhere")), version: "1"),
+    profile: Profile(isolatedAt: URL.temporaryDirectory.appending(path: "musix-no-telegram")), credentials: nil,
+    shelf: .init { _ in nil })
   let profile = Profile(isolatedAt: .temporaryDirectory.appending(path: "musix-player-\(UUID().uuidString)"))
   let engine = SilentEngine()
   let library: LibraryModel
@@ -139,6 +146,20 @@ struct PlayerTests {
     await setup.engine.finish()
     #expect(await setup.eventually { setup.library.library.plays.count == 2 }, "a repeat is a play of its own")
     #expect(player.current?.title == "a")
+  }
+
+  @Test func whatIsLearnedAboutTheNextSongDoesNotInterruptIt() async {
+    let setup = await PlayerSetup(), player = setup.player
+    player.play(setup.tracks("ab"))
+    #expect(await setup.plays("a"))
+    #expect(await setup.eventually { await setup.engine.next != nil })
+    let cover = URL(filePath: "/covers/b.jpg")
+    player.update { if $0.title == "b" { $0.artwork = cover } }
+    #expect(player.queue.tracks.map(\.artwork) == [nil, cover])
+    await setup.engine.finish()
+    #expect(await setup.eventually { player.current?.title == "b" && player.phase == .playing })
+    // It went on to the song it had, and did not load it once more.
+    #expect(await setup.engine.loaded == ["a"])
   }
 
   @Test func previousGoesBackToTheStartFirst() async {

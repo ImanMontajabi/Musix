@@ -59,6 +59,11 @@ public struct PlayQueue: Sendable, Equatable {
 
   public mutating func append(_ new: [Track]) { insert(new, at: tracks.count, order: order.count) }
 
+  /// For what is learned about a song while it waits. Which song it is must not change.
+  public mutating func update(_ body: (inout Track) -> Void) {
+    for index in tracks.indices { body(&tracks[index]) }
+  }
+
   /// When the current song goes, the one behind it becomes current.
   public mutating func remove(at index: Int) {
     guard tracks.indices.contains(index), let place = order.firstIndex(of: index), let cursor else { return }

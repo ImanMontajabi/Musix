@@ -22,7 +22,32 @@ public final class Telegram {
   /// The library the songs go to. It answers nil while it cannot be changed.
   public struct Shelf {
     let change: (_ body: (inout Library) -> Bool) -> Bool?
-    public init(change: @escaping (_ body: (inout Library) -> Bool) -> Bool?) { self.change = change }
+    /// Goes over the songs that are lined up to be played, which are copies.
+    let updateQueue: (_ body: (inout Track) -> Void) -> Void
+
+    public init(
+      change: @escaping (_ body: (inout Library) -> Bool) -> Bool?,
+      updateQueue: @escaping (_ body: (inout Track) -> Void) -> Void = { _ in }
+    ) {
+      self.change = change
+      self.updateQueue = updateQueue
+    }
+
+    func update(_ ids: Set<Track.ID>, _ body: (inout Track) -> Void) {
+      _ = change {
+        $0.update(ids, body)
+        return true
+      }
+      updateQueue { if ids.contains($0.id) { body(&$0) } }
+    }
+
+    func forgetArtwork() {
+      _ = change {
+        $0.forgetTelegramArtwork()
+        return true
+      }
+      updateQueue { if case .telegram = $0.origin { $0.artwork = nil } }
+    }
   }
 
   public private(set) var state = State.closed
@@ -105,10 +130,7 @@ public final class Telegram {
     }
     guard chat == nil else { return }
     covers = [:]
-    _ = shelf.change { library in
-      library.forgetTelegramArtwork()
-      return true
-    }
+    shelf.forgetArtwork()
   }
 
   /// Everything that can be had from Telegram again. What is kept offline stays.
@@ -116,10 +138,7 @@ public final class Telegram {
     await songs.clearCache()
     await art.forget(chat: nil)
     covers = [:]
-    _ = shelf.change { library in
-      library.forgetTelegramArtwork()
-      return true
-    }
+    shelf.forgetArtwork()
   }
 
   /// Once the library is open.
@@ -130,8 +149,12 @@ public final class Telegram {
 
   // MARK: Signing in
 
-  /// Runs the helper for as long as `body` does: while somebody is looking at the account.
-  public func whileOpen(_ body: () async -> Void) async {
+  /// Keeps the helper up until the task is cancelled: while somebody is looking at the account.
+  public func stayOpen() async {
+    await whileOpen { while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) } }
+  }
+
+  func whileOpen(_ body: () async -> Void) async {
     await link.hold()
     await body()
     await link.release()
@@ -358,10 +381,7 @@ public final class Telegram {
       try? await Task.sleep(for: .milliseconds(250))
       let covers = covers
       self.covers = [:]
-      _ = shelf.change { library in
-        library.update(Set(covers.keys)) { $0.artwork = covers[$0.id] }
-        return true
-      }
+      shelf.update(Set(covers.keys)) { $0.artwork = covers[$0.id] }
     }
   }
 
@@ -400,14 +420,11 @@ public final class Telegram {
     guard changed != track else { return }
     tags[track.id] = learned
     files.save(tags)
-    _ = shelf.change { library in
-      library.update([track.id]) {
-        $0.length = changed.length
-        $0.artist = changed.artist
-        $0.title = changed.title
-        $0.isTitleFromFileName = changed.isTitleFromFileName
-      }
-      return true
+    shelf.update([track.id]) {
+      $0.length = changed.length
+      $0.artist = changed.artist
+      $0.title = changed.title
+      $0.isTitleFromFileName = changed.isTitleFromFileName
     }
   }
 }

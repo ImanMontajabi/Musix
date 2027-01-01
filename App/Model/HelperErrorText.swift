@@ -13,6 +13,18 @@ extension StreamError {
   }
 }
 
+extension TelegramError {
+  /// What the person is told.
+  var text: String {
+    switch self {
+    case .unavailable: String(localized: "This build of Musix has no Telegram support.")
+    case .signedOut: String(localized: "Sign in to Telegram in Settings first.")
+    case .noReply: String(localized: "Telegram didn’t answer. Try again.")
+    case .gone(let message), .failed(let message): message
+    }
+  }
+}
+
 extension HelperError {
   /// What the person is told.
   var text: String {

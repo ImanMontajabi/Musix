@@ -6,6 +6,8 @@ struct MainView: View {
   let search: SearchModel
   let catalogue: Catalogue
 
+  @Environment(Telegram.self) private var telegram
+
   var body: some View {
     NavigationSplitView {
       Sidebar(navigation: navigation)
@@ -23,6 +25,7 @@ struct MainView: View {
       }
     }
     .frame(minWidth: 820, minHeight: 480)
+    .telegramNotice(telegram)
   }
 }
 

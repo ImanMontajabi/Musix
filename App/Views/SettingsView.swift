@@ -6,8 +6,9 @@ struct SettingsView: View {
     TabView {
       Tab("Playback", systemImage: "play.circle") { PlaybackSettings() }
       Tab("Music Folders", systemImage: "folder") { FolderSettings() }
+      Tab("Telegram", systemImage: "paperplane") { TelegramSettings() }
     }
-    .frame(width: 520, height: 360)
+    .frame(width: 560, height: 440)
   }
 }
 

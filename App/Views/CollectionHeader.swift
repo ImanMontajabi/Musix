@@ -2,11 +2,12 @@ import MusixKit
 import SwiftUI
 
 /// The top of an album, artist or playlist.
-struct CollectionHeader: View {
+struct CollectionHeader<Extra: View>: View {
   let title: String
   var subtitle = ""
   let artwork: URL?
   let tracks: [Track]
+  @ViewBuilder let extra: Extra
 
   @Environment(Player.self) private var player
 
@@ -28,6 +29,7 @@ struct CollectionHeader: View {
           .controlSize(.large)
           .padding(.top, 6)
         }
+        extra.padding(.top, 4)
       }
       Spacer(minLength: 0)
     }
@@ -47,5 +49,11 @@ struct CollectionHeader: View {
   private func play(shuffled: Bool) {
     player.setShuffled(shuffled)
     player.play(tracks, at: shuffled ? Int.random(in: tracks.indices) : 0)
+  }
+}
+
+extension CollectionHeader where Extra == EmptyView {
+  init(title: String, subtitle: String = "", artwork: URL?, tracks: [Track]) {
+    self.init(title: title, subtitle: subtitle, artwork: artwork, tracks: tracks) { EmptyView() }
   }
 }

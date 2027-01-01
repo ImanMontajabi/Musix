@@ -75,6 +75,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build Musix.app
+        env:
+          MUSIX_TELEGRAM_API_ID: ${{ secrets.MUSIX_TELEGRAM_API_ID }}
+          MUSIX_TELEGRAM_API_HASH: ${{ secrets.MUSIX_TELEGRAM_API_HASH }}
         run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
 
       # On the Python and ffmpeg that were just bundled, not on the runner's.
