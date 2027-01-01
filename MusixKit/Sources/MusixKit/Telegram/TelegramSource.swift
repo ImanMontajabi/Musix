@@ -153,10 +153,26 @@ extension Library {
     return true
   }
 
-  /// Applies `body` to a Telegram song wherever it is.
-  mutating func update(_ id: Track.ID, _ body: (inout Track) -> Void) {
+  /// The pictures were deleted: what named them forgets them.
+  mutating func forgetTelegramArtwork() {
+    func forget(_ tracks: inout [Track]) {
+      for index in tracks.indices {
+        if case .telegram = tracks[index].origin { tracks[index].artwork = nil }
+      }
+    }
+    for index in playlists.indices {
+      forget(&playlists[index].tracks)
+      if playlists[index].telegramKey != nil, playlists[index].isArtworkAutomatic { playlists[index].artwork = nil }
+    }
+    forget(&favourites)
+    forget(&history)
+    forget(&queue.tracks)
+  }
+
+  /// Applies `body` to songs wherever they are.
+  mutating func update(_ ids: Set<Track.ID>, _ body: (inout Track) -> Void) {
     func apply(_ tracks: inout [Track]) {
-      for index in tracks.indices where tracks[index].id == id { body(&tracks[index]) }
+      for index in tracks.indices where ids.contains(tracks[index].id) { body(&tracks[index]) }
     }
     for index in playlists.indices { apply(&playlists[index].tracks) }
     apply(&favourites)

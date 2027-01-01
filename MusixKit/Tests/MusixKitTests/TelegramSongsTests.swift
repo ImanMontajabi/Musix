@@ -4,6 +4,16 @@ import Testing
 
 @testable import MusixKit
 
+extension TelegramSongs {
+  fileprivate init(
+    _ setup: TelegramSetup, _ link: TelegramLink, mostSongs: Int = 12, free: (@Sendable () -> Int64)? = nil
+  ) {
+    self.init(
+      link: link, art: TelegramArt(link: link, profile: setup.profile), profile: setup.profile, mostSongs: mostSongs,
+      free: free)
+  }
+}
+
 /// What the songs have said so far.
 private final class Heard: Sendable {
   private struct Said {
@@ -58,7 +68,7 @@ private func song(_ message: Int) -> Track {
   private func kept(_ setup: TelegramSetup) -> URL { setup.profile.data.appending(path: "telegram-offline") }
 
   @Test func aSongPlaysBeforeItIsWholeAndThenIsAFile() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     let track = song(1004)
     guard case .stream(let stream) = try await songs.song(track) else { return #expect(Bool(false), "not streamed") }
     #expect(songs.file(of: track.id) == nil)
@@ -71,7 +81,7 @@ private func song(_ message: Int) -> Track {
 
   @Test func skippingAwayEndsTheDownloadAndLeavesNothing() async throws {
     let setup = try TelegramSetup(signedIn: true), link = setup.link()
-    let songs = TelegramSongs(link: link, profile: setup.profile)
+    let songs = TelegramSongs(setup, link)
     do {
       guard case .stream = try await songs.song(song(1004)) else { return #expect(Bool(false), "not streamed") }
     }
@@ -81,25 +91,25 @@ private func song(_ message: Int) -> Track {
   }
 
   @Test func oneThatCannotBeStreamedIsPlayedWhenItIsWhole() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     let source = try await songs.song(song(1002))
     #expect(source == .file(try #require(songs.file(of: song(1002).id))))
   }
 
   @Test func oneThatCannotBeHadSaysWhy() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     await #expect(throws: TelegramError.gone("This song is no longer in the chat.")) { _ = try await songs.song(song(9999)) }
     await #expect(throws: TelegramError.failed("This file is 300 MB; Musix plays Telegram songs up to 200 MB.")) {
       _ = try await songs.song(song(8888))
     }
     let out = try TelegramSetup()
     await #expect(throws: TelegramError.signedOut) {
-      _ = try await TelegramSongs(link: out.link(), profile: out.profile).song(song(1002))
+      _ = try await TelegramSongs(out, out.link()).song(song(1002))
     }
   }
 
   @Test func aCancelledWaitEndsTheDownload() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     let wait = Task { try await songs.song(song(1001)) }
     #expect(await until { fetches(setup) == ["1001"] })
     wait.cancel()
@@ -109,14 +119,14 @@ private func song(_ message: Int) -> Track {
 
   @Test func theCacheKeepsTheLastOnes() async throws {
     let setup = try TelegramSetup(signedIn: true)
-    let songs = TelegramSongs(link: setup.link(), profile: setup.profile, mostSongs: 2)
+    let songs = TelegramSongs(setup, setup.link(), mostSongs: 2)
     for message in [1000, 1002, 1003] { _ = try await songs.song(song(message)) }
     #expect(songs.file(of: song(1000).id) == nil)
     #expect(songs.file(of: song(1002).id) != nil && songs.file(of: song(1003).id) != nil)
   }
 
   @Test func keptSongsComeDownOneByOneAndOutliveTheCache() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     let heard = Heard(songs), tracks = [1000, 1002, 1003].map(song)
     // This one is in the cache already, and is not fetched again.
     _ = try await songs.song(tracks[0])
@@ -126,7 +136,7 @@ private func song(_ message: Int) -> Track {
     await songs.clearCache()
     #expect(names(kept(setup)).count == 3)
     for track in tracks { #expect(songs.file(of: track.id) != nil) }
-    let again = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let again = TelegramSongs(setup, setup.link())
     #expect(await again.keeping.values.allSatisfy { $0 == .ready })
     await songs.stopKeeping([tracks[0].id])
     #expect(songs.file(of: tracks[0].id) == nil)
@@ -136,7 +146,7 @@ private func song(_ message: Int) -> Track {
   }
 
   @Test func aKeptSongCanBePlayedWhileItComesAndSkippingItDoesNotStopIt() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     await songs.keep([song(1004)], account: "4242")
     do {
       guard case .stream = try await songs.song(song(1004)) else { return #expect(Bool(false), "not streamed") }
@@ -147,7 +157,7 @@ private func song(_ message: Int) -> Track {
   }
 
   @Test func aSongTheListenerLetsGoOfIsStillKeptWhenAskedTo() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     do {
       let playing = try await songs.song(song(1004))
       await songs.keep([song(1004)], account: "4242")
@@ -158,7 +168,7 @@ private func song(_ message: Int) -> Track {
   }
 
   @Test func aDeletedSongIsLetGoOfAndAnotherFailureIsTriedAgain() async throws {
-    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(link: setup.link(), profile: setup.profile)
+    let setup = try TelegramSetup(signedIn: true), songs = TelegramSongs(setup, setup.link())
     let heard = Heard(songs)
     await songs.keep([song(9999)], account: "4242")
     #expect(await until { heard.notices == [.gone(title: "Song 9999")] && heard.offline.isEmpty })
@@ -170,7 +180,7 @@ private func song(_ message: Int) -> Track {
 
   @Test func aFullDiskKeepsNothingAndSaysSo() async throws {
     let setup = try TelegramSetup(signedIn: true)
-    let songs = TelegramSongs(link: setup.link(), profile: setup.profile, free: { 1000 }), heard = Heard(songs)
+    let songs = TelegramSongs(setup, setup.link(), free: { 1000 }), heard = Heard(songs)
     await songs.keep([song(1000)], account: "4242")
     #expect(await until { heard.notices == [.diskFull] })
     #expect(await songs.keeping.isEmpty && fetches(setup).isEmpty)
@@ -182,7 +192,7 @@ private func song(_ message: Int) -> Track {
       "id": .string(track.id), "source": .string("telegram"), "remoteId": .string("-1001:1002"), "title": .string("Old"),
     ])
     TelegramFiles(folder: setup.folder).write([track.id: row], "offline.json")
-    let songs = TelegramSongs(link: setup.link(), profile: setup.profile), heard = Heard(songs)
+    let songs = TelegramSongs(setup, setup.link()), heard = Heard(songs)
     await songs.resume()
     #expect(await until { heard.offline == [track.id: .ready] })
     #expect(heard.arrived == [track.id])

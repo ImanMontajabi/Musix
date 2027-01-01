@@ -11,7 +11,7 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(2))) struct TelegramTests {
   private func make(_ setup: TelegramSetup, _ shelf: FakeShelf, mode: String = "") -> Telegram {
     Telegram(
-      link: setup.link(mode: mode), folder: setup.folder,
+      link: setup.link(mode: mode), profile: setup.profile,
       shelf: .init { body in shelf.isOpen ? body(&shelf.library) : nil })
   }
   private func until(_ condition: () -> Bool) async -> Bool {
@@ -84,12 +84,17 @@ import Testing
     gone.id = "tg_gone"
     kept.id = "tg_kept"
     shelf.library.playlists[0].tracks += [gone, kept]
-    telegram.kept = { ["tg_kept"] }
-    telegram.refresh(telegram.sources[0])
-    #expect(await until { telegram.activities.isEmpty && syncs(setup).count == 2 })
+    // Kept offline: its file is there.
+    TelegramFiles(folder: setup.folder).write(["tg_kept": JSONValue.object([:])], "offline.json")
+    let folder = setup.profile.data.appending(path: "telegram-offline")
+    try Data("song".utf8).write(to: folder.appending(path: "tg_kept.mp3"))
+    let later = make(setup, shelf)
+    await later.start()
+    later.refresh(later.sources[0])
+    #expect(await until { later.activities.isEmpty && syncs(setup).count == 2 })
     #expect(shelf.library.playlists[0].tracks.count == 6)
-    telegram.refresh(telegram.sources[0], inFull: true)
-    #expect(await until { telegram.activities.isEmpty && syncs(setup).count == 3 })
+    later.refresh(later.sources[0], inFull: true)
+    #expect(await until { later.activities.isEmpty && syncs(setup).count == 3 })
     #expect(shelf.library.playlists[0].tracks.count == 5)
     #expect(shelf.library.playlists[0].tracks.last?.id == "tg_kept")
     #expect(syncs(setup).last == "-1002 0")
@@ -112,12 +117,66 @@ import Testing
     #expect(await until { telegram.sources.allSatisfy { $0.lastSync != nil } })
     #expect(shelf.library.playlists.map(\.id) == ["telegram:-1003/11", "telegram:-1003"])
     #expect(shelf.library.playlists.map(\.title) == ["Forum › Jazz", "Forum"])
-    var forgotten: [String?] = []
-    telegram.forget = { forgotten.append($0) }
+    let photo = setup.profile.cache.appending(path: "telegram-art/cn1003/cover.png").path(percentEncoded: false)
+    #expect(await until { shelf.library.playlists.allSatisfy { $0.artwork != nil } })
     telegram.remove(telegram.sources[0])
-    #expect(forgotten.isEmpty && shelf.library.playlists.count == 1)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(FileManager.default.fileExists(atPath: photo) && shelf.library.playlists.count == 1)
     telegram.remove(telegram.sources[0])
-    #expect(forgotten == ["-1003"] && shelf.library.playlists.isEmpty)
+    #expect(await until { !FileManager.default.fileExists(atPath: photo) })
+    #expect(shelf.library.playlists.isEmpty)
+  }
+
+  @Test func theSongsOnTheScreenGetTheirCovers() async throws {
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    telegram.add(friends)
+    #expect(await until { telegram.sources[0].lastSync != nil })
+    // The scripted account has one for the first and the third song, and no photo of this chat.
+    let tracks = shelf.library.playlists[0].tracks
+    shelf.library.favourites = [tracks[0]]
+    for track in tracks { await telegram.findCover(of: track) }
+    #expect(await until { shelf.library.playlists[0].tracks[2].artwork != nil })
+    #expect(shelf.library.playlists[0].tracks.map { $0.artwork != nil } == [true, false, true, false])
+    #expect(shelf.library.favourites[0].artwork != nil && shelf.library.playlists[0].artwork == nil)
+    func asked() -> Int {
+      ((try? String(contentsOf: setup.folder.appending(path: "art.log"), encoding: .utf8)) ?? "")
+        .split(separator: "\n").filter { $0.hasPrefix("thumb") }.count
+    }
+    #expect(asked() == 4)
+    // Neither those it has nor those without one are asked for again, in another run either.
+    let again = make(setup, shelf)
+    for track in shelf.library.playlists[0].tracks { await again.findCover(of: track) }
+    #expect(asked() == 4)
+    await telegram.clearCache()
+    #expect(shelf.library.playlists[0].tracks.allSatisfy { $0.artwork == nil })
+  }
+
+  @Test func aCoverOutOfSightIsNotFetched() async throws {
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    telegram.add(friends)
+    #expect(await until { telegram.sources[0].lastSync != nil })
+    let tracks = shelf.library.playlists[0].tracks
+    let rows = tracks.map { track in Task { await telegram.findCover(of: track) } }
+    rows[2].cancel()
+    for row in rows { await row.value }
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(shelf.library.playlists[0].tracks[2].artwork == nil)
+    #expect(shelf.library.playlists[0].tracks[0].artwork != nil)
+  }
+
+  @Test func signingOutLeavesNothingOfTheAccountBehind() async throws {
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    telegram.add(friends)
+    #expect(await until { telegram.sources[0].lastSync != nil })
+    let track = shelf.library.playlists[0].tracks[0]
+    await telegram.keepOffline([track])
+    #expect(await until { telegram.offline[track.id] == .ready })
+    await telegram.whileOpen {
+      #expect(await until { if case .ready = telegram.state { true } else { false } })
+      try? await telegram.signOut()
+      #expect(await until { telegram.state == .needsPhone && telegram.offline.isEmpty })
+    }
+    #expect(telegram.account == nil && telegram.songs.file(of: track.id) == nil)
   }
 
   @Test func aLongPauseEndsTheSyncButKeepsWhatCame() async throws {

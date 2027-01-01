@@ -31,37 +31,49 @@ public final class Telegram {
   public private(set) var sources: [TelegramSource] = []
   public private(set) var activities: [TelegramSource.ID: Activity] = [:]
   public let isAvailable: Bool
+  /// Songs that are kept offline or on their way to be.
+  public private(set) var offline: [Track.ID: TelegramSongs.Offline] = [:]
+  /// What happened to one of them while nobody was looking.
+  public var notice: TelegramSongs.Notice?
+  @ObservationIgnored public let songs: TelegramSongs
 
   @ObservationIgnored let link: TelegramLink
-  @ObservationIgnored let files: TelegramFiles
+  @ObservationIgnored private let files: TelegramFiles
+  @ObservationIgnored private let art: TelegramArt
   @ObservationIgnored private let shelf: Shelf
   @ObservationIgnored private var syncs: [TelegramSource.ID: Task<Void, Never>] = [:]
   /// One after the other: Telegram is quick to ask for a pause.
   @ObservationIgnored private var lastSync: Task<Void, Never>?
   @ObservationIgnored private var tags: [Track.ID: TelegramTags]
-  @ObservationIgnored private var listening: Task<Void, Never>?
-  /// What is kept offline, which a full sync leaves alone.
-  @ObservationIgnored var kept: () -> Set<Track.ID> = { [] }
-  /// Told when the songs of a chat, or of all of them, are to be forgotten.
-  @ObservationIgnored var forget: (_ chat: String?) -> Void = { _ in }
+  @ObservationIgnored private var listening: [Task<Void, Never>] = []
+  /// Covers that have come and are not in the library yet: they come by the screenful.
+  @ObservationIgnored private var covers: [Track.ID: URL] = [:]
 
   public convenience init(bridge: HelperBridge, profile: Profile, credentials: TelegramCredentials?, shelf: Shelf) {
     let folder = profile.data.appending(path: "telegram", directoryHint: .isDirectory)
-    self.init(link: TelegramLink(bridge: bridge, folder: folder, credentials: credentials),
-      folder: folder, isAvailable: credentials != nil, shelf: shelf)
+    self.init(
+      link: TelegramLink(bridge: bridge, folder: folder, credentials: credentials), profile: profile,
+      isAvailable: credentials != nil, shelf: shelf)
   }
 
-  init(link: TelegramLink, folder: URL, isAvailable: Bool = true, shelf: Shelf) {
+  init(link: TelegramLink, profile: Profile, isAvailable: Bool = true, shelf: Shelf) {
     self.link = link
     self.shelf = shelf
     self.isAvailable = isAvailable
-    files = TelegramFiles(folder: folder)
+    files = TelegramFiles(folder: profile.data.appending(path: "telegram", directoryHint: .isDirectory))
+    art = TelegramArt(link: link, profile: profile)
+    songs = TelegramSongs(link: link, art: art, profile: profile)
     account = files.account()
     sources = files.sources()
     tags = files.tags()
-    listening = Task { [weak self, states = link.states] in
-      for await state in states { self?.changed(to: state) }
-    }
+    listening = [
+      Task { [weak self, states = link.states] in
+        for await state in states { self?.changed(to: state) }
+      },
+      Task { [weak self, events = songs.events] in
+        for await event in events { self?.hear(event) }
+      },
+    ]
   }
 
   private func changed(to new: State) {
@@ -70,6 +82,7 @@ public final class Telegram {
     case .ready(let who):
       if let account, account.id != who.id, !account.id.isEmpty { forgetAccount() }
       account = who
+      Task { await songs.resume() }
     case .needsPhone:
       // Signed out, here or from another device.
       if account != nil { forgetAccount() }
@@ -82,7 +95,37 @@ public final class Telegram {
     account = nil
     tags = [:]
     files.save(tags)
-    forget(nil)
+    forget(chat: nil)
+  }
+
+  private func forget(chat: String?) {
+    Task {
+      await songs.forget(chat: chat)
+      await art.forget(chat: chat)
+    }
+    guard chat == nil else { return }
+    covers = [:]
+    _ = shelf.change { library in
+      library.forgetTelegramArtwork()
+      return true
+    }
+  }
+
+  /// Everything that can be had from Telegram again. What is kept offline stays.
+  public func clearCache() async {
+    await songs.clearCache()
+    await art.forget(chat: nil)
+    covers = [:]
+    _ = shelf.change { library in
+      library.forgetTelegramArtwork()
+      return true
+    }
+  }
+
+  /// Once the library is open.
+  public func start() async {
+    offline = await songs.keeping
+    if account != nil, offline.values.contains(where: { $0 != .ready }) { await songs.resume() }
   }
 
   // MARK: Signing in
@@ -162,7 +205,7 @@ public final class Telegram {
       library.playlists.removeAll { $0.id == source.playlistID }
       return true
     }
-    if !sources.contains(where: { $0.chatId == source.chatId }) { forget(source.chatId) }
+    if !sources.contains(where: { $0.chatId == source.chatId }) { forget(chat: source.chatId) }
   }
 
   public func refreshAll(inFull: Bool = false) { sources.forEach { refresh($0, inFull: inFull) } }
@@ -265,12 +308,74 @@ public final class Telegram {
       sources[index].lastMessageId = 0
     }
     files.save(sources)
+    Task {
+      await showPhoto(of: source)
+      // Telegram has answered, so what could not be had is worth another try.
+      await self.songs.retryFailed()
+    }
   }
 
   @discardableResult
   private func put(_ songs: [Track], of source: TelegramSource, isAll: Bool, isNewOnly: Bool) -> Bool {
-    let kept = kept()
+    let kept = Set(offline.filter { $0.value == .ready }.keys)
     return shelf.change { $0.merge(songs, of: source, isAll: isAll, isNewOnly: isNewOnly, keeping: kept) } ?? true
+  }
+
+  // MARK: Keeping
+
+  public func keepOffline(_ tracks: [Track]) async {
+    guard let account else { return notice = .failed(title: tracks.first?.title ?? "", .signedOut) }
+    await songs.keep(tracks, account: account.id)
+  }
+
+  public func stopKeeping(_ tracks: [Track]) async { await songs.stopKeeping(tracks.map(\.id)) }
+
+  private func hear(_ event: TelegramSongs.Event) {
+    switch event {
+    case .offline(let states): offline = states
+    case .notice(let notice): self.notice = notice
+    case .arrived(let track, let reply):
+      if let tags = reply["tags"] { learn(tags, about: track) }
+      if case .telegram(let chat, _) = track.origin, let cover = art.file(track.id, chat) { show(cover, for: track.id) }
+    }
+  }
+
+  // MARK: Covers
+
+  /// For a song that is on the screen. Cancelled when it no longer is.
+  public func findCover(of track: Track) async {
+    if let artwork = track.artwork, FileManager.default.fileExists(atPath: artwork.path(percentEncoded: false)) { return }
+    // Without an account only what is there already can be found.
+    guard account != nil, let cover = await art.cover(of: track), cover != track.artwork else { return }
+    show(cover, for: track.id)
+  }
+
+  private func show(_ cover: URL, for id: Track.ID) {
+    let isWaiting = !covers.isEmpty
+    covers[id] = cover
+    guard !isWaiting else { return }
+    Task {
+      try? await Task.sleep(for: .milliseconds(250))
+      let covers = covers
+      self.covers = [:]
+      _ = shelf.change { library in
+        library.update(Set(covers.keys)) { $0.artwork = covers[$0.id] }
+        return true
+      }
+    }
+  }
+
+  private func showPhoto(of source: TelegramSource) async {
+    guard let photo = await art.photo(of: source.chatId) else { return }
+    _ = shelf.change { library in
+      for index in library.playlists.indices where library.playlists[index].id == source.playlistID {
+        // One the person chose stays.
+        guard library.playlists[index].artwork == nil || library.playlists[index].isArtworkAutomatic else { continue }
+        library.playlists[index].artwork = photo
+        library.playlists[index].isArtworkAutomatic = true
+      }
+      return true
+    }
   }
 
   // MARK: What a file says
@@ -296,7 +401,7 @@ public final class Telegram {
     tags[track.id] = learned
     files.save(tags)
     _ = shelf.change { library in
-      library.update(track.id) {
+      library.update([track.id]) {
         $0.length = changed.length
         $0.artist = changed.artist
         $0.title = changed.title

@@ -52,6 +52,7 @@ public actor TelegramSongs {
   private let coming: AsyncStream<Event>.Continuation
   private let link: TelegramLink
   private let files: TelegramFiles
+  private let art: TelegramArt
   private let cache: URL
   private let kept: URL
   private let session: URLSession
@@ -71,10 +72,11 @@ public actor TelegramSongs {
   private var active: Track.ID?
 
   init(
-    link: TelegramLink, profile: Profile, mostSongs: Int = 12, mostBytes: Int = 1 << 30,
+    link: TelegramLink, art: TelegramArt, profile: Profile, mostSongs: Int = 12, mostBytes: Int = 1 << 30,
     free: (@Sendable () -> Int64)? = nil
   ) {
     self.link = link
+    self.art = art
     self.mostSongs = mostSongs
     self.mostBytes = mostBytes
     files = TelegramFiles(folder: profile.data.appending(path: "telegram", directoryHint: .isDirectory))
@@ -191,14 +193,17 @@ public actor TelegramSongs {
     let result: Result<JSONValue, any Error>
     do {
       try await link.whenReady()
-      result = .success(
-        try await link.ask(
-          "fetch",
-          [
-            "chatId": .string(chat), "messageId": .string(message), "name": .string(track.id),
-            "directory": .string(folder.path(percentEncoded: false)), "limit": .number(Double(Self.mostPerSong)),
-            "stream": .bool(true),
-          ], job: job, whenSent: whenSent))
+      var request: [String: JSONValue] = [
+        "chatId": .string(chat), "messageId": .string(message), "name": .string(track.id),
+        "directory": .string(folder.path(percentEncoded: false)), "limit": .number(Double(Self.mostPerSong)),
+        "stream": .bool(true),
+      ]
+      // The one inside the file, if it has no cover yet.
+      if art.file(track.id, chat) == nil {
+        request["artDirectory"] = .string(art.makeFolder(of: chat).path(percentEncoded: false))
+        request["artName"] = .string(track.id)
+      }
+      result = .success(try await link.ask("fetch", request, job: job, whenSent: whenSent))
     } catch { result = .failure(error) }
     await link.release()
     if downloads[track.id]?.job == job { downloads[track.id] = nil }
