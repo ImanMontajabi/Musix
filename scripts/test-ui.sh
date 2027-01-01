@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Swift app's UI tests (MusixUITests) and then the snapshot goldens, which are recorded on this kind of
 # display. Both need a logged-in GUI session. The tests drive a build of their own (configuration UITest, bundle id
-# com.imanmontajabi.Musix.uitest) on a scratch profile, so your running Musix, its library and its settings are never
+# com.imanmontajabi.MusixPlayer.uitest) on a scratch profile, so your running Musix, its library and its settings are never
 # touched. The first run asks to allow UI automation (an administrator prompt).
 #
 # Keep your hands off the keyboard and mouse while it runs: the tests type into the app in front, through the

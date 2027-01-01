@@ -111,7 +111,10 @@ Every checkpoint handoff must contain:
 
 - `project.yml` (XcodeGen) generates `Musix.xcodeproj`, which is never committed. Adding `project.yml` is what switches CI, nightlies and releases on.
 - Sources: `App/`, `AppTests/`, `UITests/` and the Swift package `MusixKit/`. Any other top-level path needs a line in `.gitignore`, which lists what may be committed.
-- Scheme `Musix` builds the app and runs `MusixTests`. Scheme `MusixUITests` runs the UI tests in configuration `UITest`, a debug build with bundle id `com.imanmontajabi.Musix.uitest`, so the user's Musix is never quit and its settings are separate.
+- Scheme `Musix` builds the app and runs `MusixTests`. Scheme `MusixUITests` runs the UI tests in configuration `UITest`, a debug build with bundle id `com.imanmontajabi.MusixPlayer.uitest`, so the user's Musix is never quit and its settings are separate.
+- The app's bundle id is `com.imanmontajabi.MusixPlayer` and its folders are `Musix` in Application Support and Caches. `com.imanmontajabi.Musix` belongs to 0.19.x (and to the sandbox container of an older prototype): never use it here, and never run `defaults` on it.
+- `Musix --smoke-test` goes through the running app and exits 0 only if everything worked; it refuses to run without `MUSIX_PROFILE`. CI runs it on the packaged app. Extend it with every feature that can be exercised without input.
+- An isolated run still keeps window and sidebar sizes in the bundle id's own preferences, which AppKit writes; everything else goes under `MUSIX_PROFILE`.
 - The Swift app honours `MUSIX_PROFILE` as the C++/Qt app does, and a test build without it refuses to start. UI tests get it in their environment from `scripts/test-ui.sh` and pass it to the app they launch, with `-ApplePersistenceIgnoreState YES`.
 - Snapshot goldens (`AppTests/SnapshotTests.swift`) depend on the display and Xcode: they are skipped when `MUSIX_SKIP_GOLDENS=1`, which CI sets, and compared locally by `scripts/test-ui.sh`.
 - `scripts/test-ui.sh` never changes the keyboard layout. With a non-Latin one it stops, and the user switches.

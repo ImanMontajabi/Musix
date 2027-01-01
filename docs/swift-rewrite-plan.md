@@ -12,7 +12,7 @@ the `swift` branch. 0.19.x, the C++/Qt app on `main`, stays usable beside it.
   decodes WebM and WMA, and what Telegram and the music servers stream.
 - **Python helpers:** kept in Phase 1 behind one Swift actor that speaks their existing JSON messages.
 - **Secrets:** 0600 files. With an ad-hoc signature the Keychain would ask again after every update.
-- **Data:** a new bundle ID and data folder. The 0.19.x library is read, copied and never written to.
+- **Data:** a new bundle ID (`com.imanmontajabi.MusixPlayer`) and data folder (`Musix`). The 0.19.x library is read, copied and never written to.
 - **Dropped on purpose:** Material colour variants, motion schemes and shape styles. Accent colour, artwork colour
   and both visualizers (pixel rain, snake) stay.
 
