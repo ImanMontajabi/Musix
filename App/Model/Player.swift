@@ -35,6 +35,8 @@ final class Player {
   private(set) var arrived = 1.0
   /// Counts the seeks. In between, the position is only the passing of time.
   private(set) var jumps = 0
+  /// Counts the songs that have begun, the same one again included.
+  private(set) var beginnings = 0
   /// What the person should know about, until it is dismissed or a song plays.
   var problem: String?
 
@@ -99,6 +101,16 @@ final class Player {
     queue.replace(with: tracks, at: index)
     failures = 0
     start(at: 0)
+  }
+
+  /// A queue from another device, at the place where it was left and not playing.
+  func takeUp(_ tracks: [Track], at index: Int, position: Double) {
+    guard !tracks.isEmpty else { return }
+    queue.replace(with: tracks, at: index)
+    failures = 0
+    park()
+    self.position = length > 0 && position >= length ? 0 : position
+    savePlace()
   }
 
   func playNext(_ tracks: [Track]) {
@@ -252,6 +264,7 @@ final class Player {
 
   /// Shows the current song at its beginning without loading it.
   private func park() {
+    beginnings += 1
     starting?.cancel()
     planning?.cancel()
     clock?.cancel()
@@ -272,6 +285,7 @@ final class Player {
 
   private func start(at position: Double) {
     guard let track = queue.current else { return }
+    beginnings += 1
     starting?.cancel()
     planning?.cancel()
     clock?.cancel()
@@ -333,7 +347,7 @@ final class Player {
   private func fail(_ error: any Error, staying: Bool = false) {
     let title = queue.current?.title ?? ""
     let reason = (error as? HelperError)?.text ?? (error as? SongFileError)?.text ?? (error as? StreamError)?.text
-      ?? (error as? TelegramError)?.text
+      ?? (error as? TelegramError)?.text ?? (error as? ServerError)?.text
     problem = reason.map { "\(title): \($0)" } ?? String(localized: "“\(title)” couldn’t be played.")
     playing = nil
     failures += 1
@@ -397,6 +411,7 @@ final class Player {
       // It went on to what was to come next a moment before that changed.
       guard let planned, planned.id == id, planned.track == queue.current else { return start(at: 0) }
       self.planned = nil
+      beginnings += 1
       playing = id
       isRecorded = false
       position = 0

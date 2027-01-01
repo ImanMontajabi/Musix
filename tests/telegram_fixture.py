@@ -3,7 +3,8 @@
 stdout, a scripted account behind them, and no Telegram. FIXTURE_MODE picks a
 misbehaviour: fetchslow (a download takes its time, so it can be cancelled), flood (a sync ends with a long FLOOD_WAIT after its first page), slow (a sync takes
 its time, so it can be cancelled), crash (dies once after the first state, then behaves), silent
-(never says anything), exit2 (says why and leaves, asking for no restart).
+(never says anything), offline (cannot reach Telegram
+until there is a file `online`), exit2 (says why and leaves, asking for no restart).
 
 Message 1004 is streamed: with "stream": true it is brought down in three
 blocks, 0.7 s apart, by the real helper's Transfer and served by its real
@@ -30,6 +31,8 @@ if mode == 'silent':
     sys.stdin.read(); sys.exit(0)
 if mode == 'exit2':
     state('offline', error='This build has no Telegram API credentials.'); sys.exit(2)
+if mode == 'offline' and not (directory / 'online').exists():  # stays, as the real one does, and waits to be told
+    state('offline', error='No connection'); sys.stdin.read(); sys.exit(0)
 if mode == 'crash':
     flag = directory / 'crashed'
     if not flag.exists():

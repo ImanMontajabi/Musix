@@ -13,10 +13,11 @@ public struct Launch: Sendable, Equatable {
   /// as long as the song does, and downloads both.
   public let isSmokePlaying: Bool
 
-  /// `--page=<name>`, `--appearance=light` or `dark`, `--queue`, `--play`: how the app starts, to look at and measure
+  /// `--page=<name>`, `--appearance=light` or `dark`, `--window=<width>x<height>`, `--queue`, `--play`: how the app starts, to look at and measure
   /// it without a click.
   public let page: String?
   public let appearance: String?
+  public let windowSize: CGSize?
   public let showsQueue: Bool
   public let isPlaying: Bool
 
@@ -57,6 +58,8 @@ public struct Launch: Sendable, Equatable {
     smokeSearch = value("smoke-search")
     page = value("page")
     appearance = value("appearance")
+    let sides = value("window")?.split(separator: "x").compactMap { Double($0) } ?? []
+    windowSize = sides.count == 2 ? CGSize(width: sides[0], height: sides[1]) : nil
     showsQueue = arguments.contains("--queue")
     isPlaying = arguments.contains("--play")
     guard let path = environment["MUSIX_PROFILE"], !path.isEmpty else {

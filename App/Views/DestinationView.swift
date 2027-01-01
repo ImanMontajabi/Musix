@@ -14,6 +14,7 @@ struct DestinationView: View {
       case .albums: AlbumsPage()
       case .artists: ArtistsPage()
       case .playlists: PlaylistsPage()
+      case .servers: ServersPage()
       }
     }
     .accessibilityIdentifier("destination.\(destination.rawValue)")

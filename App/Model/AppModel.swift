@@ -12,8 +12,10 @@ final class AppModel {
   let library: LibraryModel
   let folders: FoldersModel
   let telegram: Telegram
+  let servers: Servers
   let player: Player
   let nowPlaying: NowPlaying
+  let listening: ListeningReporter
   /// What `AsyncImage` loads covers with: through the app's network settings, and cached in the profile.
   let images: URLSession
 
@@ -32,6 +34,8 @@ final class AppModel {
     let catalogue = Catalogue(bridge: helpers)
     self.catalogue = catalogue
     folders = FoldersModel(library: library, folders: MusicFolders(bridge: helpers, profile: launch.profile))
+    let servers = Servers(profile: launch.profile, version: version, network: network)
+    self.servers = servers
     // The player needs Telegram's songs, and Telegram the player's queue.
     weak var queue: Player?
     telegram = Telegram(
@@ -45,10 +49,12 @@ final class AppModel {
     player = Player(
       engine: AudioEngine(),
       files: AllSongFiles(
-        store: SongStore(profile: launch.profile, catalogue: catalogue, network: network), telegram: telegram.songs),
+        store: SongStore(profile: launch.profile, catalogue: catalogue, network: network), telegram: telegram.songs,
+        servers: servers.songs),
       library: library, settingsFile: SettingsFile(profile: launch.profile))
     queue = player
-    nowPlaying = NowPlaying(player: player, images: images)
+    nowPlaying = NowPlaying(player: player, images: images, servers: servers)
+    listening = ListeningReporter(player: player) { servers.report($0, of: $1) }
     search = SearchModel { try await catalogue.search($0, for: $1) }
   }
 
@@ -66,7 +72,10 @@ final class AppModel {
   /// Everything as it was left last time.
   func open() async {
     await library.open()
+    // Before the player, which may be asked for a song of theirs at once.
+    await servers.start()
     await player.restore()
+    listening.start()
     await telegram.start()
   }
 
@@ -77,6 +86,11 @@ final class AppModel {
     case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
     default: break
     }
+    // Not smaller than a person could drag it.
+    if let size = launch.windowSize, let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+      window.setContentSize(
+        NSSize(width: max(size.width, window.contentMinSize.width), height: max(size.height, window.contentMinSize.height)))
+    }
     navigation.showsQueue = launch.showsQueue
     if launch.isPlaying { player.play() }
     guard let page = launch.page else { return }
@@ -86,11 +100,18 @@ final class AppModel {
     }
     if let destination = Destination(rawValue: page) {
       navigation.selection = destination
+    } else if page.hasPrefix("servers-"), let section = ServerSection(rawValue: String(page.dropFirst("servers-".count))) {
+      navigation.serverSection = section
+      navigation.selection = .servers
     } else if page == "album", let album = library.shelves.albums.first {
       navigation.selection = .albums
       // The stack forgets what is on it while it takes up another root.
       try? await Task.sleep(for: .milliseconds(300))
       navigation.path = [.album(album.id)]
+    } else if page == "server-playlist", let account = servers.accounts.first?.id {
+      navigation.selection = .servers
+      guard let page = try? await servers.browse(.playlists, on: account), let playlist = page.items.first else { return }
+      navigation.path = [.server(playlist)]
     } else if page == "playlist", let playlist = library.library.playlists.last {
       navigation.selection = .playlists
       try? await Task.sleep(for: .milliseconds(300))
@@ -99,7 +120,9 @@ final class AppModel {
   }
 
   func close() async {
+    listening.stop()
     await player.close()
+    await servers.finishReports()
     await library.flush()
     nowPlaying.stop()
   }

@@ -8,6 +8,7 @@ import Observation
 final class NowPlaying {
   private let player: Player
   private let images: URLSession
+  private let servers: Servers
   private var watcher: Task<Void, Never>?
   private var artwork: (url: URL, image: MPMediaItemArtwork)?
   private var loading: Task<Void, Never>?
@@ -20,8 +21,9 @@ final class NowPlaying {
     var isWaiting: Bool
   }
 
-  init(player: Player, images: URLSession) {
+  init(player: Player, images: URLSession, servers: Servers) {
     self.player = player
+    self.servers = servers
     self.images = images
   }
 
@@ -75,7 +77,10 @@ final class NowPlaying {
   private func load(_ url: URL) {
     loading?.cancel()
     loading = Task {
-      let data = url.isFileURL ? try? Data(contentsOf: url) : try? await images.data(from: url).0
+      var place: URL? = url
+      if Servers.isReference(url) { place = await servers.cover(url) }
+      guard let place else { return }
+      let data = place.isFileURL ? try? Data(contentsOf: place) : try? await images.data(from: place).0
       guard !Task.isCancelled, let data, let image = Self.artwork(from: data) else { return }
       artwork = (url, image)
       publish()

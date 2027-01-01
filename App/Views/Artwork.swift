@@ -1,3 +1,4 @@
+import MusixKit
 import SwiftUI
 
 /// A cover, or a note where there is none.
@@ -10,14 +11,35 @@ struct Artwork: View {
     Color.clear
       .aspectRatio(1, contentMode: .fit)
       .overlay {
-        AsyncImage(url: url) { image in
-          image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
-          Rectangle().fill(.quaternary).overlay { Image(systemName: "music.note").foregroundStyle(.tertiary) }
-        }
+        if let url, Servers.isReference(url) { ServerPicture(reference: url) } else { Picture(url: url) }
       }
       .clipShape(.rect(cornerRadius: cornerRadius))
       .accessibilityHidden(true)
+  }
+}
+
+private struct Picture: View {
+  let url: URL?
+
+  var body: some View {
+    AsyncImage(url: url) { image in
+      image.resizable().aspectRatio(contentMode: .fill)
+    } placeholder: {
+      Rectangle().fill(.quaternary).overlay { Image(systemName: "music.note").foregroundStyle(.tertiary) }
+    }
+  }
+}
+
+/// A cover on a music server, which is fetched with the account's secret and then shown as a file.
+private struct ServerPicture: View {
+  let reference: URL
+
+  @Environment(Servers.self) private var servers: Servers?
+  @State private var found: (reference: URL, file: URL?)?
+
+  var body: some View {
+    Picture(url: found?.reference == reference ? found?.file : nil)
+      .task(id: reference) { found = (reference, await servers?.cover(reference)) }
   }
 }
 

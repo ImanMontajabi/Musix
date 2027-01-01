@@ -85,6 +85,7 @@ final class PlayerSetup {
       profile: Profile(isolatedAt: URL(filePath: "/nowhere")), version: "1"),
     profile: Profile(isolatedAt: URL.temporaryDirectory.appending(path: "musix-no-telegram")), credentials: nil,
     shelf: .init { _ in nil })
+  private(set) lazy var servers = Servers(profile: profile, version: "1")
   let profile = Profile(isolatedAt: .temporaryDirectory.appending(path: "musix-player-\(UUID().uuidString)"))
   let engine = SilentEngine()
   let library: LibraryModel

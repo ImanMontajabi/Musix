@@ -18,7 +18,7 @@ struct TelegramViewsTests {
       AnyView(SettingsView(navigation: Navigation())),
     ] {
       let host = NSHostingView(
-        rootView: view.environment(setup.telegram).environment(setup.player).environment(setup.library)
+        rootView: view.environment(setup.telegram).environment(setup.servers).environment(setup.player).environment(setup.library)
           .environment(Navigation()))
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.borderless], backing: .buffered,

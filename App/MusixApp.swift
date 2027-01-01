@@ -19,6 +19,7 @@ struct MusixApp: App {
         .environment(model.library)
         .environment(model.folders)
         .environment(model.telegram)
+        .environment(model.servers)
         .asyncImageURLSession(model.images)
     }
     .defaultSize(width: 1180, height: 800)
@@ -32,6 +33,7 @@ struct MusixApp: App {
         .environment(model.library)
         .environment(model.folders)
         .environment(model.telegram)
+        .environment(model.servers)
     }
   }
 

@@ -1,0 +1,1 @@
+Music servers: sign in to Navidrome, Jellyfin and other Subsonic servers under Settings, several at once. Browse and search them, stream songs while they come down, change their playlists, and give hearts and ratings that the server keeps. Musix tells the server what you play, unless you turn that off.

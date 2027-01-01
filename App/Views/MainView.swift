@@ -7,6 +7,7 @@ struct MainView: View {
   let catalogue: Catalogue
 
   @Environment(Telegram.self) private var telegram
+  @Environment(Servers.self) private var servers
   @Environment(\.openSettings) private var openSettings
 
   var body: some View {
@@ -22,11 +23,13 @@ struct MainView: View {
       }
       .environment(\.openRoute, OpenRoute(navigation: navigation))
       .inspector(isPresented: $navigation.showsQueue) {
-        QueueView().inspectorColumnWidth(min: 220, ideal: 280, max: 400)
+        QueueView().inspectorColumnWidth(min: 220, ideal: 230, max: 400)
       }
     }
-    .frame(minWidth: 820, minHeight: 480)
+    // With less, the queue pushes the sidebar out of the window.
+    .frame(minWidth: navigation.showsQueue ? 1020 : 820, minHeight: 480)
     .telegramNotice(telegram)
+    .serverNotice(servers)
     .environment(navigation)
     .onChange(of: navigation.settingsRequests) { openSettings() }
   }
@@ -48,11 +51,18 @@ private struct WithPlayerBar: ViewModifier {
 private struct Sidebar: View {
   @Bindable var navigation: Navigation
 
+  @Environment(Servers.self) private var servers
+
   var body: some View {
     List(selection: $navigation.selection) {
       ForEach(Destination.browse) { SidebarRow(destination: $0) }
       Section("Library") {
         ForEach(Destination.library) { SidebarRow(destination: $0) }
+      }
+      if !servers.accounts.isEmpty {
+        Section("Elsewhere") {
+          ForEach(Destination.elsewhere) { SidebarRow(destination: $0) }
+        }
       }
     }
     .spacePlays()

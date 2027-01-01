@@ -195,12 +195,14 @@ private struct SideButtons: View {
   @Binding var showsQueue: Bool
 
   @Environment(LibraryModel.self) private var library
+  @Environment(Servers.self) private var servers
 
   var body: some View {
+    let likes = Likes(library: library, servers: servers)
     HStack(spacing: 12) {
       Toggle(
-        "Favourite", systemImage: library.favouriteIDs.contains(track.id) ? "heart.fill" : "heart",
-        isOn: Binding { library.favouriteIDs.contains(track.id) } set: { library.setFavourite($0, [track]) })
+        "Favourite", systemImage: likes.contains(track) ? "heart.fill" : "heart",
+        isOn: Binding { likes.contains(track) } set: { likes.set($0, [track]) })
       Toggle("Queue", systemImage: "list.bullet", isOn: $showsQueue)
         .accessibilityIdentifier("player.queue")
     }

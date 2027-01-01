@@ -69,9 +69,9 @@ Policy".
 | 1.2 | Helper bridge; Python and ffmpeg in the bundle | a catalogue search works from the DMG, and the bridge has its network hook |
 | 1.3 | Import of the 0.19.x library | the original's checksums are unchanged |
 | 1.4 | Engine, media keys, output disconnects | gapless and crossfade work, and the chain has every slot above |
-| 1.5 | Main window, floating player bar, local files, YouTube | a YouTube song plays to its end from the DMG under Finder's environment; nightlies go on once Checkpoint 1 is approved |
+| 1.5 | Main window, floating player bar, local files, YouTube | a YouTube song plays to its end from the DMG under Finder's environment; nightlies are on since Checkpoint 1 |
 | 2 | Telegram, Subsonic, Jellyfin | each source does what it does in 0.19.x |
-| 3 | Everything else in 0.19.x | the parity list is empty |
+| 3 | Everything else in 0.19.x, lyrics from music servers included | the parity list is empty |
 | 4 | The features below | each one ships with tests |
 | 5 | Performance, accessibility, 1.0.0 | `swift` replaces `main` |
 
