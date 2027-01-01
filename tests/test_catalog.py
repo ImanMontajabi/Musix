@@ -155,6 +155,37 @@ class CatalogTests(unittest.TestCase):
             catalog.run({'op':'resolve','id':'abcdefghijk','quality':'standard','playable':['m4a']})
             self.assertEqual(mods['yt_dlp'].YoutubeDL.call_args[0][0]['format'],catalog.audio_format('standard',False,['m4a']))
 
+    def _resolve(self,outcome=None,**request):
+        from unittest.mock import patch, MagicMock
+        class DownloadError(Exception): pass
+        downloader=MagicMock();downloader.__enter__.return_value=downloader;downloader.__exit__.return_value=False
+        downloader.extract_info.return_value={'url':'https://example.invalid/a','duration':1,'http_headers':{'User-Agent':'x'}}
+        if outcome: downloader.extract_info.side_effect=DownloadError(outcome)
+        ytdlp=MagicMock(YoutubeDL=MagicMock(return_value=downloader));ytdlp.utils.DownloadError=DownloadError
+        with patch.dict('sys.modules',{'yt_dlp':ytdlp}):
+            try: reply=catalog.run({'op':'resolve','id':'abcdefghijk','playable':['m4a'],**request})
+            except DownloadError as exc: reply=str(exc)
+        opts=ytdlp.YoutubeDL.call_args[0][0]
+        return reply,opts['format'],opts['extractor_args'].get('youtube',{}).get('player_client')
+
+    def test_an_app_that_streams_gets_one_address(self):
+        reply,chosen,_=self._resolve(stream=True)
+        self.assertEqual(reply,{'url':'https://example.invalid/a','headers':{'User-Agent':'x'},'seconds':1})
+        # A list of pieces, as some of YouTube's apps are given, cannot be read from the middle.
+        self.assertTrue(all(c.endswith('[protocol=https]') and '[ext=m4a]' in c for c in chosen.split('/')),chosen)
+        self.assertNotIn('protocol',self._resolve()[1])
+
+    def test_an_app_that_was_refused_asks_as_another_client(self):
+        self.assertEqual([self._resolve(stream=True,refusals=n)[2] for n in (0,1,2,9)],[None,['ios_producer'],None,None])
+        self.assertIsNone(self._resolve()[2])
+
+    def test_a_song_without_such_an_address_is_no_failure(self):
+        missing='ERROR: [youtube] abcdefghijk: Requested format is not available. Use --list-formats'
+        self.assertEqual(self._resolve(missing,stream=True)[0]['url'],'')
+        self.assertEqual(self._resolve(missing)[0],missing)
+        gone='ERROR: [youtube] abcdefghijk: Video unavailable'
+        self.assertEqual(self._resolve(gone,stream=True)[0],gone)
+
     def test_streaming_quality_reaches_ytdlp(self):
         from unittest.mock import patch, MagicMock
         for quality,expected in [('saver',catalog.audio_format('saver')),('standard',catalog.audio_format('standard'))]:

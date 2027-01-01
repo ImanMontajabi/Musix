@@ -113,8 +113,11 @@ struct SmokeTest {
     guard await eventually(within: 120, { player.phase == .playing && player.position > 0.5 }) else {
       finish("the song did not play: \(player.phase), \(player.problem ?? "no problem reported")")
     }
-    let wait = ContinuousClock.now - pressed, length = player.length
+    let wait = ContinuousClock.now - pressed, length = player.length, arrived = player.arrived
     guard abs(length - expected) < 3 else { finish("it is \(length) s long and should be \(expected) s") }
+    let started = ", it started after \(wait.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))"
+      + " with \(arrived.formatted(.percent.precision(.fractionLength(1)))) of it there"
+    if length > 1200 { return started + (await jump(in: length)) }
     var reached = 0.0
     guard await eventually(within: length + 30, {
       if player.current?.id == tracks[0].id { reached = max(reached, player.position) }
@@ -122,8 +125,22 @@ struct SmokeTest {
     }) else { finish("the next song did not start: \(player.phase) at \(player.position) s, \(player.problem ?? "")") }
     guard reached > length - 2 else { finish("the song broke off at \(reached) of \(length) s") }
     player.pause()
-    return ", it started after \(wait.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))),"
-      + " played all of its \(Duration.seconds(length).trackLength), and \(tracks[1].title) followed"
+    return started + ", played all of its \(Duration.seconds(length).trackLength), and \(tracks[1].title) followed"
+  }
+
+  /// A long recording is not played to its end, but from its middle, which had not come yet.
+  private func jump(in length: Double) async -> String {
+    let player = model.player, middle = length / 2, pressed = ContinuousClock.now
+    guard player.arrived < 0.5 else { finish("half of it was there already, which tells nothing about a seek") }
+    player.seek(to: middle)
+    guard await eventually(within: 30, { !player.isWaiting && player.position > middle + 2 }) else {
+      finish("it did not go on from \(middle) s: at \(player.position) s, \(player.problem ?? "no problem reported")")
+    }
+    let wait = ContinuousClock.now - pressed - .seconds(2)
+    guard player.position < middle + 20 else { finish("it went to \(player.position) s instead of \(middle) s") }
+    player.pause()
+    return ", is \(Duration.seconds(length).trackLength) long, and went on from the middle after"
+      + " \(wait.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))"
   }
 
   private func writeTone(to url: URL, seconds: Double) throws {

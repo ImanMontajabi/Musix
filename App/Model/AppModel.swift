@@ -32,7 +32,7 @@ final class AppModel {
     self.catalogue = catalogue
     folders = FoldersModel(library: library, folders: MusicFolders(bridge: helpers, profile: launch.profile))
     player = Player(
-      engine: AudioEngine(), files: AllSongFiles(store: SongStore(profile: launch.profile, catalogue: catalogue)),
+      engine: AudioEngine(), files: AllSongFiles(store: SongStore(profile: launch.profile, catalogue: catalogue, network: network)),
       library: library, settingsFile: SettingsFile(profile: launch.profile))
     nowPlaying = NowPlaying(player: player, images: images)
     search = SearchModel { try await catalogue.search($0, for: $1) }

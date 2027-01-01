@@ -158,6 +158,28 @@ public struct Catalogue: Sendable {
     return page
   }
 
+  /// Where the sound of `video` can be had piece by piece. `refusals` is how many such addresses in a row were no good.
+  func address(of video: String, refusals: Int) async throws -> StreamAddress {
+    struct Request: Encodable {
+      let op = "resolve"
+      let id: String
+      let refusals: Int
+      let stream = true
+      let quality = "standard"
+      // The one YouTube has with an index, and without WebM, which macOS does not read.
+      let playable = ["m4a"]
+    }
+    struct Reply: Decodable {
+      let url: String
+      let headers: [String: String]?
+    }
+    let reply: Reply = try await bridge.ask(Request(id: video, refusals: refusals), timeout: .seconds(75))
+    guard let url = URL(string: reply.url), url.scheme == "https" || url.scheme == "http" else {
+      throw StreamError.notStreamable
+    }
+    return StreamAddress(url: url, headers: reply.headers ?? [:])
+  }
+
   /// Downloads the sound of `video` into `folder`, which must be empty and is the helper's to do with as it likes.
   func download(_ video: String, into folder: URL) async throws -> URL {
     struct Request: Encodable {

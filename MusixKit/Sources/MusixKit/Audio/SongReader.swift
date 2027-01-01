@@ -5,7 +5,7 @@ import AVFAudio
 /// The chain never changes format for a song. That is what lets two songs of different sample rates follow each other
 /// on one player without a gap, and overlap on two without rewiring anything.
 final class SongReader {
-  private let file: AVAudioFile
+  private let samples: any Samples
   private let format: AVAudioFormat
   private let gain: Float
   /// Nil when the file is in the chain's format already, whose samples are then passed on exactly as they are.
@@ -15,30 +15,37 @@ final class SongReader {
   private var stage: TempoStage?
   private var isAtEnd = false
 
-  init(_ url: URL, format: AVAudioFormat, gain: Float, tempo: Tempo = .asRecorded) throws {
-    file = try AVAudioFile(forReading: url)
+  /// A file that is all there.
+  convenience init(_ url: URL, format: AVAudioFormat, gain: Float, tempo: Tempo = .asRecorded) throws {
+    let reading = Reading(try WholeFile(url))
+    // What was streamed is kept the way it came.
+    let fragments = try FragmentedMP4(reading).map { try FragmentSamples($0, reading) }
+    try self.init(fragments ?? FileSamples(url), format: format, gain: gain, tempo: tempo)
+  }
+
+  init(_ samples: any Samples, format: AVAudioFormat, gain: Float, tempo: Tempo = .asRecorded) throws {
+    self.samples = samples
     self.format = format
     self.gain = gain
     self.tempo = tempo
     stage = tempo == .asRecorded ? nil : try TempoStage(tempo, format: format)
-    if file.processingFormat == format {
+    if samples.format == format {
       converter = nil
     } else {
-      guard let converter = AVAudioConverter(from: file.processingFormat, to: format) else {
+      guard let converter = AVAudioConverter(from: samples.format, to: format) else {
         throw AudioEngine.Problem.unsupported
       }
       converter.sampleRateConverterQuality = .max
-      converter.downmix = file.processingFormat.channelCount > format.channelCount
+      converter.downmix = samples.format.channelCount > format.channelCount
       self.converter = converter
     }
   }
 
   /// In seconds of the song, whatever the tempo.
-  var length: Double { Double(file.length) / file.processingFormat.sampleRate }
+  var length: Double { Double(samples.frames) / samples.format.sampleRate }
 
   func seek(to seconds: Double) throws {
-    let frame = AVAudioFramePosition((seconds * file.processingFormat.sampleRate).rounded())
-    file.framePosition = min(max(0, frame), file.length)
+    try samples.seek(to: AVAudioFramePosition((seconds * samples.format.sampleRate).rounded()))
     converter?.reset()
     if stage != nil { stage = try TempoStage(tempo, format: format) }
     isAtEnd = false
@@ -61,16 +68,8 @@ final class SongReader {
   }
 
   private func decode(_ frames: AVAudioFrameCount) throws -> AVAudioPCMBuffer? {
-    let buffer = try converter.map { try convert(frames, with: $0) } ?? readDirectly(frames, from: file)
+    let buffer = try converter.map { try convert(frames, with: $0) } ?? samples.read(frames)
     return buffer.flatMap { $0.frameLength > 0 ? $0 : nil }
-  }
-
-  private func readDirectly(_ frames: AVAudioFrameCount, from file: AVAudioFile) throws -> AVAudioPCMBuffer? {
-    guard file.framePosition < file.length,
-      let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)
-    else { return nil }
-    try file.read(into: buffer)
-    return buffer
   }
 
   private func convert(_ frames: AVAudioFrameCount, with converter: AVAudioConverter) throws -> AVAudioPCMBuffer? {
@@ -81,7 +80,7 @@ final class SongReader {
     var problem: NSError?
     let status = converter.convert(to: output, error: &problem) { wanted, status in
       do {
-        if let input = try source.readDirectly(max(wanted, 4096), from: source.file), input.frameLength > 0 {
+        if let input = try source.samples.read(max(wanted, 4096)), input.frameLength > 0 {
           status.pointee = .haveData
           return input
         }

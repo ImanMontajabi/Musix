@@ -403,7 +403,7 @@ def local_files(req):
 # saver caps the bitrate instead, and YouTube's next Opus rung down is about
 # 67 kbps, a little over half the download. A retry after a failed stream
 # swaps the container, so it genuinely tries something else.
-def audio_format(quality, fallback=False, playable=None):
+def audio_format(quality, fallback=False, playable=None, stream=False):
     cap = '[abr<=80]' if quality == 'saver' else ''
     if playable:
         # The app named the only containers its player can open. macOS's player
@@ -414,6 +414,9 @@ def audio_format(quality, fallback=False, playable=None):
         if cap:
             choices += ['worstaudio[ext=%s]' % c for c in containers]
         choices += ['bestaudio[ext=%s]' % c for c in containers]
+        if stream:
+            # One address that answers to byte ranges, not a list of pieces.
+            choices = [c + '[protocol=https]' for c in choices]
         return '/'.join(choices)
     containers = ('m4a', 'webm') if fallback else ('webm', 'm4a')
     choices = ['bestaudio[ext=%s]%s' % (c, cap) for c in containers]
@@ -422,6 +425,14 @@ def audio_format(quality, fallback=False, playable=None):
         # Nothing under the cap means a recording YouTube only offers above it.
         choices.append('worstaudio')
     return '/'.join(choices)
+
+
+# Which of YouTube's apps to ask as, after how many refusals. None is yt-dlp's own choice.
+CLIENTS = (None, 'ios_producer', None)
+
+
+def client_args(client):
+    return {'youtube': {'player_client': [client]}} if client else {}
 
 
 CHANNEL_ID = re.compile(r'UC[A-Za-z0-9_-]{22}')
@@ -547,7 +558,7 @@ def run(req):
         if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid):
             raise ValueError('Invalid YouTube video ID')
         opts = {'quiet': True, 'noprogress': True, 'no_warnings': True, 'noplaylist': True,
-                'format': audio_format(req.get('quality', 'standard'), req.get('fallback'), req.get('playable')), 'socket_timeout': 18,
+                'format': audio_format(req.get('quality', 'standard'), req.get('fallback'), req.get('playable'), req.get('stream')), 'socket_timeout': 18,
                 'retries': 2, 'extractor_retries': 2, 'cachedir': False,
                 'js_runtimes': {'node': {}}, 'skip_download': True}
         if req.get('cookies'):
@@ -578,9 +589,9 @@ def run(req):
             # own retries reuse the refused address. So ask for a fresh one,
             # first as another of YouTube's own apps, which a spell may spare. A
             # yt-dlp without that client uses its usual one.
-            for turn,client in enumerate((None,'ios_producer',None)):
+            for turn,client in enumerate(CLIENTS):
                 empty()
-                opts['extractor_args']={'youtube':{'player_client':[client]}} if client else {}
+                opts['extractor_args']=client_args(client)
                 try:
                     with yt_dlp.YoutubeDL(opts) as dl:
                         info=dl.extract_info('https://music.youtube.com/watch?v='+vid,download=True)
@@ -596,8 +607,16 @@ def run(req):
                     return {'url':info['url'],'headers':info.get('http_headers',{}),'seconds':info.get('duration',0)}
                 raise RuntimeError('Could not buffer this track')
             return {'file':str(path),'seconds':info.get('duration',0),'whole':make_whole(path)}
-        with yt_dlp.YoutubeDL(opts) as dl:
-            info = dl.extract_info('https://music.youtube.com/watch?v=' + vid, download=False)
+        # An app that downloads by itself meets those refusals itself, and says how
+        # many addresses in a row were refused before this one.
+        opts['extractor_args'] = client_args(CLIENTS[min(max(int(req.get('refusals') or 0), 0), len(CLIENTS)-1)])
+        try:
+            with yt_dlp.YoutubeDL(opts) as dl:
+                info = dl.extract_info('https://music.youtube.com/watch?v=' + vid, download=False)
+        except yt_dlp.utils.DownloadError as exc:
+            if req.get('stream') and 'Requested format is not available' in str(exc):
+                return {'url': '', 'headers': {}, 'seconds': 0}
+            raise
         if not info or not info.get('url'):
             raise RuntimeError('No playable audio stream returned')
         return {'url': info['url'], 'headers': info.get('http_headers', {}), 'seconds': info.get('duration', 0)}

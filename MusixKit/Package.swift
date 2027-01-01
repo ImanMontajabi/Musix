@@ -7,7 +7,7 @@ let package = Package(
   products: [.library(name: "MusixKit", targets: ["MusixKit"])],
   targets: [
     .target(name: "MusixKit"),
-    .testTarget(name: "MusixKitTests", dependencies: ["MusixKit"]),
+    .testTarget(name: "MusixKitTests", dependencies: ["MusixKit"], resources: [.copy("Fixtures")]),
   ],
   swiftLanguageModes: [.v6]
 )
