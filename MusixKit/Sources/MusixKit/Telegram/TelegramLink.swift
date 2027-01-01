@@ -42,14 +42,11 @@ public actor TelegramLink {
     case ready(Account)
   }
 
-  enum Event: Sendable {
-    case state(State)
-    /// A page of a sync, or how far a job is.
-    case job(Int, String, JSONValue)
-  }
+  /// What a job says before it is done: a page of a sync, or how far it is.
+  typealias Listener = @Sendable (_ event: String, _ message: JSONValue) -> Void
 
-  let events: AsyncStream<Event>
-  private let coming: AsyncStream<Event>.Continuation
+  let states: AsyncStream<State>
+  private let coming: AsyncStream<State>.Continuation
   private let bridge: HelperBridge
   private let environment: [String: String]?
   private let folder: URL
@@ -65,6 +62,7 @@ public actor TelegramLink {
   private var crashes = 0
   private var lastNumber = 0
   private var replies: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
+  private var listeners: [Int: Listener] = [:]
   private var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
   /// - Parameter extra: for the tests, whose helper is a scripted one.
@@ -82,7 +80,7 @@ public actor TelegramLink {
         "MUSIX_TELEGRAM_API_ID": $0.id, "MUSIX_TELEGRAM_API_HASH": $0.hash,
       ].merging(extra) { $1 }
     }
-    (events, coming) = AsyncStream.makeStream()
+    (states, coming) = AsyncStream.makeStream()
   }
 
   // MARK: Keeping it up
@@ -163,15 +161,21 @@ public actor TelegramLink {
     return lastNumber
   }
 
-  /// Sends one request and waits for its answer. Cancelling the task ends the job, whose answer then is that it was.
+  /// Sends one request and waits for its answer. One with a job can be cancelled, and says how it is getting on.
   @discardableResult
-  func ask(_ command: String, _ fields: [String: JSONValue] = [:], job: Int? = nil) async throws -> JSONValue {
+  func ask(
+    _ command: String, _ fields: [String: JSONValue] = [:], job: Int? = nil, listener: Listener? = nil
+  ) async throws -> JSONValue {
     guard environment != nil else { throw TelegramError.unavailable }
     guard child != nil else { throw TelegramError.noReply }
     let number = nextNumber()
     var request = fields
     request["cmd"] = .string(command)
-    if let job { request["job"] = .number(Double(job)) }
+    if let job {
+      request["job"] = .number(Double(job))
+      listeners[job] = listener
+    }
+    defer { if let job { listeners[job] = nil } }
     let reply = try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         replies[number] = continuation
@@ -224,7 +228,7 @@ public actor TelegramLink {
     if event == "state" {
       if let new = Self.state(message) { change(new) }
     } else if let job = message["job"]?.count {
-      coming.yield(.job(job, event, message))
+      listeners[job]?(event, message)
     }
   }
 
@@ -247,7 +251,7 @@ public actor TelegramLink {
     guard new != state else { return }
     state = new
     if case .ready = new { crashes = 0 }
-    coming.yield(.state(new))
+    coming.yield(new)
     settle()
   }
 
