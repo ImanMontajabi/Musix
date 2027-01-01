@@ -8,8 +8,9 @@ struct SmokeTest {
 
   func run() async {
     // Whatever hangs, this ends. Not a task on the main actor, which may be what hangs.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
-      print("smoke test FAILED: it took longer than 90 seconds")
+    let limit = model.launch.isSmokePlaying ? 900 : 90
+    DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(limit)) {
+      print("smoke test FAILED: it took longer than \(limit) seconds")
       exit(1)
     }
     guard let window = await window() else { finish("no window appeared") }
@@ -34,7 +35,7 @@ struct SmokeTest {
       finish("the helper does not work: \(error)")
     }
     var passed = "window shown, every page opened, library opened, helper answered"
-    passed += await playback()
+    passed += await playback(in: window)
     if let report = model.library.imported { passed += ", imported \(report)" }
     if let words = model.launch.smokeSearch {
       model.navigation.selection = .search
@@ -45,12 +46,13 @@ struct SmokeTest {
         finish("searching for \(words) gave \(model.search.state)")
       }
       passed += ", \(items.count) songs found, first \(first.title) by \(first.artist)"
+      if model.launch.isSmokePlaying { passed += await playThrough(items) }
     }
     finish(nil, passed)
   }
 
   /// Two short files, muted, through the real output: playing, seeking, and going on to the next by itself.
-  private func playback() async -> String {
+  private func playback(in window: NSWindow) async -> String {
     guard AudioEngine.hasOutput else { return ", playback SKIPPED: this machine has no sound output" }
     let player = model.player
     let folder = model.launch.profile.cache.appending(path: "smoke-test", directoryHint: .isDirectory)
@@ -63,6 +65,9 @@ struct SmokeTest {
         return Track(id: "smoke-\(name)", origin: .file(path: url.path(percentEncoded: false), stamp: ""), title: name)
       }
       player.setVolume(0)
+      // The size on a small screen, where the player bar has just room for everything when it appears.
+      window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1024, height: 674)), display: true)
+      model.navigation.selection = .songs
       player.play(tracks)
     } catch { finish("no test sound could be written: \(error)") }
     guard await eventually({ player.phase == .playing && player.position > 1 }) else {
@@ -75,8 +80,50 @@ struct SmokeTest {
     guard await eventually({ player.current?.title == "two" && player.position > 0.5 }) else {
       finish("the next song did not follow: \(player.current?.title ?? "none") at \(player.position) s")
     }
+    await resize(window)
     player.pause()
-    return ", played, sought and went on to the next song"
+    return ", played, sought and went on to the next song, every window width laid out"
+  }
+
+  /// The player bar at every width, appearing and being resized, with and without the queue beside it. A view that changes the smallest size it can
+  /// have while the window is being laid out makes AppKit raise an exception, which ends the app here.
+  private func resize(_ window: NSWindow) async {
+    let before = window.frame
+    for showsQueue in [false, true] {
+      model.navigation.showsQueue = showsQueue
+      try? await Task.sleep(for: .milliseconds(300))
+      let widths = Array(stride(from: window.minSize.width, through: max(before.width, 1200), by: 10))
+      for (step, width) in (widths + widths.reversed()).enumerated() {
+        // Another page makes the bar anew.
+        if step.isMultiple(of: 3) { model.navigation.selection = Destination.allCases[step % Destination.allCases.count] }
+        window.setFrame(NSRect(origin: before.origin, size: NSSize(width: width, height: before.height)), display: true)
+        try? await Task.sleep(for: .milliseconds(15))
+      }
+    }
+    model.navigation.showsQueue = false
+    window.setFrame(before, display: true)
+  }
+
+  private func playThrough(_ items: [CatalogueItem]) async -> String {
+    let player = model.player, tracks = Array(items.compactMap { Track($0) }.prefix(2))
+    guard tracks.count == 2, let expected = tracks[0].length else { finish("not two songs to play") }
+    let pressed = ContinuousClock.now
+    player.setVolume(0)
+    player.play(tracks)
+    guard await eventually(within: 120, { player.phase == .playing && player.position > 0.5 }) else {
+      finish("the song did not play: \(player.phase), \(player.problem ?? "no problem reported")")
+    }
+    let wait = ContinuousClock.now - pressed, length = player.length
+    guard abs(length - expected) < 3 else { finish("it is \(length) s long and should be \(expected) s") }
+    var reached = 0.0
+    guard await eventually(within: length + 30, {
+      if player.current?.id == tracks[0].id { reached = max(reached, player.position) }
+      return player.current?.id == tracks[1].id && player.phase == .playing && player.position > 1
+    }) else { finish("the next song did not start: \(player.phase) at \(player.position) s, \(player.problem ?? "")") }
+    guard reached > length - 2 else { finish("the song broke off at \(reached) of \(length) s") }
+    player.pause()
+    return ", it started after \(wait.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))),"
+      + " played all of its \(Duration.seconds(length).trackLength), and \(tracks[1].title) followed"
   }
 
   private func writeTone(to url: URL, seconds: Double) throws {
@@ -103,8 +150,8 @@ struct SmokeTest {
     return found
   }
 
-  private func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(10)
+  private func eventually(within seconds: Double = 10, _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(seconds)
     while !condition() {
       if ContinuousClock.now > deadline { return false }
       try? await Task.sleep(for: .milliseconds(50))

@@ -235,6 +235,9 @@ class CatalogTests(unittest.TestCase):
                  patch.object(catalog,'_FFMPEG_DIR','/opt/musix/ffmpeg'):
                 result=catalog.run({'op':'buffer','id':'abcdefghijk','directory':folder,'quality':'standard','playable':['m4a']})
                 options=mods['yt_dlp'].YoutubeDL.call_args[0][0]
+                self.assertEqual(options['max_filesize'],32*1024*1024)
+                catalog.run({'op':'buffer','id':'abcdefghijk','directory':folder,'maxBytes':300*1024*1024})
+                self.assertEqual(mods['yt_dlp'].YoutubeDL.call_args[0][0]['max_filesize'],300*1024*1024)
             # yt-dlp's own repair needs ffmpeg on PATH and aborts the download
             # when it cannot run; it is off, and ffmpeg is named for anything else.
             self.assertEqual(options['fixup'],'never')

@@ -29,6 +29,8 @@ final class Player {
   /// In seconds.
   private(set) var position = 0.0
   private(set) var length = 0.0
+  /// Counts the seeks. In between, the position is only the passing of time.
+  private(set) var jumps = 0
   /// What the person should know about, until it is dismissed or a song plays.
   var problem: String?
 
@@ -74,8 +76,9 @@ final class Player {
     queue.setShuffled(settings.isShuffled)
     if queue.current != nil {
       phase = .paused
-      position = saved.position
       length = queue.current?.length ?? 0
+      // 0.19.x could save a place beyond the end.
+      position = length > 0 && saved.position >= length ? 0 : saved.position
     }
     listener = Task { [weak self, events = engine.events] in
       for await event in events { self?.handle(event) }
@@ -162,6 +165,7 @@ final class Player {
 
   func seek(to position: Double) {
     self.position = min(max(0, position), length)
+    jumps += 1
     guard playing != nil else { return savePlace() }
     Task {
       do { try await engine.seek(to: self.position) } catch { fail(error) }
@@ -401,8 +405,8 @@ final class Player {
         await self?.refresh()
         ticks += 1
         // So that a crash costs half a minute at most.
-        if ticks.isMultiple(of: 60) { self?.savePlace() }
-        try? await Task.sleep(for: .milliseconds(500))
+        if ticks.isMultiple(of: 30) { self?.savePlace() }
+        try? await Task.sleep(for: .seconds(1))
       }
     }
   }

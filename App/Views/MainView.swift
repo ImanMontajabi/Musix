@@ -1,16 +1,41 @@
+import MusixKit
 import SwiftUI
 
 struct MainView: View {
-  let navigation: Navigation
+  @Bindable var navigation: Navigation
   let search: SearchModel
+  let catalogue: Catalogue
 
   var body: some View {
     NavigationSplitView {
       Sidebar(navigation: navigation)
     } detail: {
-      DestinationView(destination: navigation.destination, search: search)
+      NavigationStack(path: $navigation.path) {
+        DestinationView(destination: navigation.destination, search: search)
+          .modifier(WithPlayerBar(navigation: navigation))
+          .navigationDestination(for: Route.self) {
+            RoutePage(route: $0, catalogue: catalogue).modifier(WithPlayerBar(navigation: navigation))
+          }
+      }
+      .environment(\.openRoute, OpenRoute(navigation: navigation))
+      .inspector(isPresented: $navigation.showsQueue) {
+        QueueView().inspectorColumnWidth(min: 220, ideal: 280, max: 400)
+      }
     }
-    .frame(minWidth: 720, minHeight: 480)
+    .frame(minWidth: 820, minHeight: 480)
+  }
+}
+
+/// On every page and not once around them: a page that is opened from another covers what is around the stack.
+private struct WithPlayerBar: ViewModifier {
+  @Bindable var navigation: Navigation
+
+  @Environment(Player.self) private var player
+
+  func body(content: Content) -> some View {
+    content.safeAreaBar(edge: .bottom) {
+      if let track = player.current { PlayerBar(track: track, showsQueue: $navigation.showsQueue) }
+    }
   }
 }
 
@@ -24,6 +49,7 @@ private struct Sidebar: View {
         ForEach(Destination.library) { SidebarRow(destination: $0) }
       }
     }
+    .spacePlays()
     .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
   }
 }
@@ -39,8 +65,4 @@ private struct SidebarRow: View {
     }
     .accessibilityIdentifier("sidebar.\(destination.rawValue)")
   }
-}
-
-#Preview {
-  MainView(navigation: Navigation(), search: SearchModel { _, _ in [] })
 }

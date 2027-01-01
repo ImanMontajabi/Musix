@@ -16,6 +16,7 @@ final class NowPlaying {
     var track: Track?
     var phase: Player.Phase
     var length: Double
+    var jumps: Int
   }
 
   init(player: Player, images: URLSession) {
@@ -26,7 +27,7 @@ final class NowPlaying {
   func start() {
     listen()
     watcher = Task { [weak self, player] in
-      let changes = Observations { State(track: player.current, phase: player.phase, length: player.length) }
+      let changes = Observations { State(track: player.current, phase: player.phase, length: player.length, jumps: player.jumps) }
       for await _ in changes { self?.publish() }
     }
   }
@@ -38,7 +39,7 @@ final class NowPlaying {
     MPNowPlayingInfoCenter.default().playbackState = .stopped
   }
 
-  /// Also after a seek, which changes nothing else. In between macOS counts the time itself.
+  /// Not while time passes: macOS counts that itself.
   func publish() {
     let center = MPNowPlayingInfoCenter.default()
     guard let track = player.current else {
@@ -93,9 +94,7 @@ final class NowPlaying {
     case .toggle: player.toggle()
     case .next: player.next()
     case .previous: player.previous()
-    case .seek(let position):
-      player.seek(to: position)
-      publish()
+    case .seek(let position): player.seek(to: position)
     }
   }
 

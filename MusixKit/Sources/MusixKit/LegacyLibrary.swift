@@ -241,48 +241,7 @@ public struct LegacyImport: Sendable {
     return library
   }
 
-  func track(_ row: JSONValue) -> Track? {
-    guard let id = row["id"]?.string, let origin = origin(row) else { return nil }
-    var track = Track(id: id, origin: origin, title: row["title"]?.string ?? "")
-    track.artist = row["artist"]?.string ?? ""
-    track.artistID = row["artistId"]?.string
-    track.album = row["album"]?.string ?? ""
-    track.albumID = row["albumId"]?.string
-    track.albumArtist = row["albumArtist"]?.string
-    track.composer = row["composer"]?.string
-    track.genre = row["genre"]?.string
-    track.year = row["year"]?.string ?? row["year"]?.count.map(String.init)
-    track.trackNumber = row["trackNumber"]?.count
-    track.discNumber = row["discNumber"]?.count
-    track.length = length(row["seconds"])
-    track.artwork = artwork(row["art"])
-    track.motionArtwork = artwork(row["motionArt"])
-    track.isExplicit = row["explicit"]?.bool ?? false
-    track.isAvailable = row["available"]?.bool ?? true
-    track.added = date(row["added"] ?? .null)
-    track.isTitleFromFileName = row["titleFromName"]?.bool ?? false
-    if let codec = row["codec"]?.string {
-      track.format = .init(
-        codec: codec, bitrate: row["bitrate"]?.count, sampleRate: row["sampleRate"]?.count,
-        bitDepth: row["bitDepth"]?.count, channels: row["channels"]?.count)
-    }
-    return track
-  }
-
-  private func origin(_ row: JSONValue) -> Track.Origin? {
-    switch row["source"]?.string {
-    case "telegram":
-      // "chat:message"; the chat's number can be negative, so only the last colon counts.
-      guard let remote = row["remoteId"]?.string, let colon = remote.lastIndex(of: ":") else { return nil }
-      return .telegram(chat: String(remote[..<colon]), message: String(remote[remote.index(after: colon)...]))
-    case let kind? where kind == "subsonic" || kind == "jellyfin":
-      guard let account = row["server"]?.string, let item = row["remoteId"]?.string else { return nil }
-      return .server(kind: kind, account: account, item: item)
-    default:
-      if let path = row["localPath"]?.string { return .file(path: path, stamp: row["localStamp"]?.string ?? "") }
-      return row["videoId"]?.string.map { .youtube(video: $0) }
-    }
-  }
+  private func track(_ row: JSONValue) -> Track? { Track(row: row, artwork: artwork) }
 
   private func artwork(_ value: JSONValue?) -> URL? {
     guard let text = value?.string else { return nil }
@@ -291,6 +250,6 @@ public struct LegacyImport: Sendable {
     return url.isFileURL ? localCopy(of: url) : url
   }
 
-  private func date(_ value: JSONValue) -> Date? { value.double.map(Date.init(timeIntervalSince1970:)) }
-  private func length(_ value: JSONValue?) -> Double? { value?.double.flatMap { $0 > 0 ? $0 : nil } }
+  private func date(_ value: JSONValue) -> Date? { value.date }
+  private func length(_ value: JSONValue?) -> Double? { value?.length }
 }

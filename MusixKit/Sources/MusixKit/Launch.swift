@@ -9,6 +9,16 @@ public struct Launch: Sendable, Equatable {
   ///
   /// One argument, because AppKit takes a word of its own for a file to open, and then opens no window.
   public let smokeSearch: String?
+  /// `--smoke-play`: and plays the first song found, muted, from its start to its end, until the next one starts. Takes
+  /// as long as the song does, and downloads both.
+  public let isSmokePlaying: Bool
+
+  /// `--page=<name>`, `--appearance=light` or `dark`, `--queue`, `--play`: how the app starts, to look at and measure
+  /// it without a click.
+  public let page: String?
+  public let appearance: String?
+  public let showsQueue: Bool
+  public let isPlaying: Bool
 
   /// Where a library of 0.19.x may be taken over from, when this profile has none of its own yet.
   ///
@@ -39,8 +49,16 @@ public struct Launch: Sendable, Equatable {
     arguments: [String], environment: [String: String], needsProfile: Bool, folders: UserFolders = .current
   ) throws(Refusal) {
     isSmokeTest = arguments.contains("--smoke-test")
+    isSmokePlaying = arguments.contains("--smoke-play")
     isTestHost = environment["XCTestConfigurationFilePath"] != nil
-    smokeSearch = arguments.compactMap { $0.wholeMatch(of: /--smoke-search=(.+)/)?.1 }.first.map(String.init)
+    func value(_ name: String) -> String? {
+      arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    smokeSearch = value("smoke-search")
+    page = value("page")
+    appearance = value("appearance")
+    showsQueue = arguments.contains("--queue")
+    isPlaying = arguments.contains("--play")
     guard let path = environment["MUSIX_PROFILE"], !path.isEmpty else {
       if needsProfile || isSmokeTest { throw .needsProfile }
       profile = Profile(in: folders)

@@ -9,7 +9,11 @@ struct DestinationView: View {
     Group {
       switch destination {
       case .search: SearchView(model: search)
-      case .home, .songs, .albums, .artists, .playlists: EmptyPage(destination: destination)
+      case .home: HomePage()
+      case .songs: SongsPage()
+      case .albums: AlbumsPage()
+      case .artists: ArtistsPage()
+      case .playlists: PlaylistsPage()
       }
     }
     .accessibilityIdentifier("destination.\(destination.rawValue)")

@@ -24,5 +24,7 @@ open -n -F -W --env MUSIX_PROFILE="$profile" --env MUSIX_IMPORT_FROM="${MUSIX_IM
 cat "$work/out" 2>/dev/null || true
 if [ "$status" -eq 0 ] && grep -q '^smoke test passed' "$work/out"; then exit 0; fi
 echo "the smoke test did not pass (open: $status)" >&2
+# An exception names its reason first and then fills the rest with addresses.
+grep -m 3 -E "reason:|Fatal error" "$work/err" | cut -c1-1200 >&2 || true
 tail -n 20 "$work/err" >&2 2>/dev/null || true
 exit 1

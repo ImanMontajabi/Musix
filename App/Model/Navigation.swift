@@ -1,3 +1,4 @@
+import MusixKit
 import Observation
 import SwiftUI
 
@@ -45,12 +46,29 @@ enum Destination: String, CaseIterable, Identifiable {
   }
 }
 
+/// A page that is opened from another one.
+enum Route: Hashable {
+  case album(Shelves.Album.ID)
+  case artist(Shelves.Artist.ID)
+  case playlist(Library.Playlist.ID)
+  case favourites
+  /// An album, artist or playlist of YouTube Music.
+  case catalogue(CatalogueItem)
+}
+
 /// Where the main window is.
 @MainActor @Observable
 final class Navigation {
   /// Optional because a sidebar can lose its selection; the window then keeps showing `destination`.
   var selection: Destination? = .home {
-    didSet { if let selection { destination = selection } }
+    didSet {
+      guard let selection else { return }
+      destination = selection
+      path = []
+    }
   }
   private(set) var destination: Destination = .home
+  /// What has been opened on top of it.
+  var path: [Route] = []
+  var showsQueue = false
 }
