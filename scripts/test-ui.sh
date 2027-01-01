@@ -26,6 +26,19 @@ esac
 
 profile="$(mktemp -d "${TMPDIR:-/tmp}/musix-uitest.XXXXXX")"
 trap 'rm -rf "$profile"' EXIT
+# Two silent songs in a library of 0.19.x, for the tests that need something to play.
+/usr/bin/python3 - "$profile/old" <<'PY'
+import json, pathlib, sys, wave
+old = pathlib.Path(sys.argv[1]); (old / 'data').mkdir(parents=True)
+songs = []
+for name in ('First Song', 'Second Song'):
+    path = old / (name + '.wav')
+    with wave.open(str(path), 'wb') as sound:
+        sound.setnchannels(2); sound.setsampwidth(2); sound.setframerate(44100); sound.writeframes(bytes(4 * 44100 * 60))
+    songs.append(dict(id='local_' + name, title=name, artist='Test Artist', album='Test Album', localPath=str(path), localStamp='1', seconds=60))
+(old / 'data' / 'library.json').write_text(json.dumps(dict(localTracks=songs)))
+PY
+export TEST_RUNNER_MUSIX_IMPORT_FROM="$profile/old"
 export TEST_RUNNER_MUSIX_PROFILE="$profile" # the tests see MUSIX_PROFILE, and must pass it to the app they launch
 
 xcodegen generate --quiet

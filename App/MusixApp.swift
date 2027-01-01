@@ -14,12 +14,23 @@ struct MusixApp: App {
   var body: some Scene {
     // One window, not a WindowGroup: there is one player.
     Window("Musix", id: "main") {
-      MainView(navigation: model.navigation, search: model.search)
+      MainView(navigation: model.navigation, search: model.search, catalogue: model.catalogue)
+        .environment(model.player)
+        .environment(model.library)
+        .environment(model.folders)
         .asyncImageURLSession(model.images)
     }
     .defaultSize(width: 1180, height: 800)
     // A test run neither reopens the user's windows nor leaves its own behind.
     .restorationBehavior(model.launch.profile.isIsolated ? .disabled : .automatic)
+    .commands { PlaybackCommands(player: model.player, navigation: model.navigation) }
+
+    SwiftUI.Settings {
+      SettingsView()
+        .environment(model.player)
+        .environment(model.library)
+        .environment(model.folders)
+    }
   }
 
   /// Decides which profile this run may use, and ends the process if it may use none.
@@ -59,7 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         async let preparing: Void = model.helpers.prepare(updatingResolver: true)
         await model.open()
         model.nowPlaying.start()
+        await model.openWindow()
         await preparing
+        // An isolated run stays away from folders nobody has pointed it to.
+        if !model.launch.profile.isIsolated { await model.folders.rescan() }
       }
     }
   }

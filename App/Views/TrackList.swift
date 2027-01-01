@@ -1,0 +1,135 @@
+import MusixKit
+import SwiftUI
+
+/// A song's place in a list. The same song can be in a playlist twice, so its id alone is not enough.
+struct TrackEntry: Identifiable, Equatable {
+  struct ID: Hashable {
+    let track: Track.ID
+    let occurrence: Int
+  }
+
+  let id: ID
+  let index: Int
+  let track: Track
+
+  static func entries(of tracks: [Track]) -> [TrackEntry] {
+    var seen: [Track.ID: Int] = [:]
+    return tracks.enumerated().map { index, track in
+      let occurrence = seen[track.id, default: 0]
+      seen[track.id] = occurrence + 1
+      return TrackEntry(id: ID(track: track.id, occurrence: occurrence), index: index, track: track)
+    }
+  }
+}
+
+/// Songs in a list: double-click or Return plays from there on.
+struct TrackList<Header: View>: View {
+  let entries: [TrackEntry]
+  let header: Header
+
+  @Environment(Player.self) private var player
+  @State private var selection: Set<TrackEntry.ID> = []
+
+  init(_ tracks: [Track], @ViewBuilder header: () -> Header) {
+    entries = TrackEntry.entries(of: tracks)
+    self.header = header()
+  }
+
+  var body: some View {
+    List(selection: $selection) {
+      header
+      ForEach(entries) { TrackRow(track: $0.track) }
+    }
+    .contextMenu(forSelectionType: TrackEntry.ID.self) { ids in
+      TrackMenu(tracks: tracks(ids))
+    } primaryAction: { ids in
+      if let first = entries.first(where: { ids.contains($0.id) }) {
+        player.play(entries.map(\.track), at: first.index)
+      }
+    }
+    .accessibilityIdentifier("tracks")
+  }
+
+  private func tracks(_ ids: Set<TrackEntry.ID>) -> [Track] {
+    entries.filter { ids.contains($0.id) }.map(\.track)
+  }
+}
+
+extension TrackList where Header == EmptyView {
+  init(_ tracks: [Track]) { self.init(tracks) { EmptyView() } }
+}
+
+struct TrackRow: View {
+  let track: Track
+
+  @Environment(Player.self) private var player
+
+  var body: some View {
+    let isCurrent = player.current?.id == track.id
+    HStack(spacing: 12) {
+      Artwork(url: track.artwork)
+        .frame(width: 40)
+        .overlay { if isCurrent { PlayingBadge(isPlaying: player.isPlaying) } }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(track.title)
+          .lineLimit(1)
+          .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+        if !track.artist.isEmpty {
+          Text(track.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if !track.album.isEmpty {
+        Text(track.album).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+      }
+      Text(track.length.map { Duration.seconds($0).trackLength } ?? "")
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .frame(minWidth: 44, alignment: .trailing)
+    }
+    .padding(.vertical, 2)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+  }
+}
+
+/// On the cover of the song that plays.
+private struct PlayingBadge: View {
+  let isPlaying: Bool
+
+  var body: some View {
+    Image(systemName: isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
+      .foregroundStyle(.white)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(.black.opacity(0.55), in: .rect(cornerRadius: 6))
+      .accessibilityHidden(true)
+  }
+}
+
+struct TrackMenu: View {
+  let tracks: [Track]
+
+  @Environment(Player.self) private var player
+  @Environment(LibraryModel.self) private var library
+
+  var body: some View {
+    if !tracks.isEmpty {
+      Button("Play") { player.play(tracks) }
+      Button("Play Next") { player.playNext(tracks) }
+      Button("Add to Queue") { player.addToQueue(tracks) }
+      Divider()
+      if tracks.allSatisfy({ library.favouriteIDs.contains($0.id) }) {
+        Button("Remove from Favourites") { library.setFavourite(false, tracks) }
+      } else {
+        Button("Add to Favourites") { library.setFavourite(true, tracks) }
+      }
+      let paths = tracks.compactMap(\.path)
+      if !paths.isEmpty {
+        Divider()
+        Button("Show in Finder") {
+          NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(filePath: $0) })
+        }
+      }
+    }
+  }
+}

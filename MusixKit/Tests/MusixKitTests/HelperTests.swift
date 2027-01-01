@@ -230,3 +230,46 @@ struct CatalogueTests {
   @Test(arguments: ["", "abc", "3", "1:xx", "1:2:3:4", "-1:00"])
   func aDurationThatIsNotOneIsNone(text: String) { #expect(CatalogueItem.duration(text) == nil) }
 }
+
+struct CataloguePageTests {
+  private func page(_ reply: String, _ kind: CatalogueItem.Kind) async throws -> Catalogue.Page? {
+    let fake = try FakePayload(python: "cat > /dev/null; cat <<'END'\n\(reply)\nEND")
+    var item = CatalogueItem(id: "x", kind: kind, title: "From the search")
+    item.browseID = "MPREb"
+    return try await Catalogue(bridge: fake.bridge()).page(of: item)
+  }
+
+  @Test func anAlbumIsOneListOfSongs() async throws {
+    let page = try #require(
+      try await page(
+        #"{"ok":true,"title":"Hits","artist":"One","year":"1999","art":"https://x.test/a.jpg","items":[{"id":"a","videoId":"a","title":"A"},{"title":"no id"}]}"#,
+        .album))
+    #expect(page.title == "Hits" && page.artist == "One" && page.year == "1999")
+    #expect(page.sections.map(\.items.count) == [1])
+  }
+
+  @Test func anArtistHasShelvesAndEmptyOnesAreLeftOut() async throws {
+    let page = try #require(
+      try await page(
+        #"{"ok":true,"title":"One","sections":[{"title":"Songs","items":[{"id":"a"}]},{"title":"Albums","items":[]}]}"#,
+        .artist))
+    #expect(page.sections.map(\.title) == ["Songs"])
+  }
+
+  @Test func aSongHasNoPage() async throws { #expect(try await page("{}", .song) == nil) }
+
+  @Test func aDownloadWithoutAFileIsTooLong() async throws {
+    let fake = try FakePayload(python: #"echo '{"ok":true,"url":"https://x.test"}'"#)
+    await #expect(throws: HelperError.tooLarge) {
+      try await Catalogue(bridge: fake.bridge()).download("a", into: fake.root)
+    }
+  }
+
+  @Test func aFileIsReadWithItsTags() async throws {
+    let fake = try FakePayload(
+      python: #"echo '{"ok":true,"items":[{"id":"local_1","localPath":"/m/a.flac","localStamp":"s","title":"A","seconds":61,"art":"file:///c/a%20b.jpg?v=3"}]}'"#)
+    let tracks = try await MusicFolders(bridge: fake.bridge(), profile: fake.profile).read(["/m/a.flac"])
+    #expect(tracks.map(\.origin) == [.file(path: "/m/a.flac", stamp: "s")])
+    #expect(tracks.first?.artwork == URL(filePath: "/c/a b.jpg") && tracks.first?.length == 61)
+  }
+}

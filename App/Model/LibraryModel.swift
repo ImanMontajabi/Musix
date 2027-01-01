@@ -14,7 +14,14 @@ final class LibraryModel {
   }
 
   private(set) var state = State.closed
-  private(set) var library = Library()
+  private(set) var library = Library() {
+    didSet {
+      if library.songs != oldValue.songs { shelves = Shelves(of: library.songs) }
+      if library.favourites != oldValue.favourites { favouriteIDs = Set(library.favourites.map(\.id)) }
+    }
+  }
+  private(set) var shelves = Shelves()
+  private(set) var favouriteIDs: Set<Track.ID> = []
   /// Set when this run took the library over from 0.19.x.
   private(set) var imported: LegacyImport.Report?
 
@@ -51,6 +58,15 @@ final class LibraryModel {
     saving = Task { [weak self] in
       try? await Task.sleep(for: .seconds(1))
       await self?.flush()
+    }
+  }
+
+  /// Newest first, like the history.
+  func setFavourite(_ isFavourite: Bool, _ tracks: [Track]) {
+    change { library in
+      let ids = Set(tracks.map(\.id))
+      library.favourites.removeAll { ids.contains($0.id) }
+      if isFavourite { library.favourites.insert(contentsOf: tracks, at: 0) }
     }
   }
 

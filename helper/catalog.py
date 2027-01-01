@@ -555,14 +555,16 @@ def run(req):
         if op == 'buffer':
             from pathlib import Path
             directory=Path(req['directory']).resolve(strict=True)
+            # An app that keeps songs on disk rather than in a temporary buffer may allow more.
+            most=min(int(req.get('maxBytes') or 32*1024*1024),512*1024*1024)
             # This path is a C++-created private temporary directory, never a library download.
             def empty():
                 for child in directory.iterdir():
                     if child.is_file(): child.unlink()
             def bound_size(progress):
-                if progress.get('downloaded_bytes',0)>32*1024*1024:
+                if progress.get('downloaded_bytes',0)>most:
                     raise RuntimeError('This track is too large for temporary buffering')
-            opts.update(skip_download=False, max_filesize=32*1024*1024,
+            opts.update(skip_download=False, max_filesize=most,
                         outtmpl=str(directory/(vid+'.%(ext)s')),progress_hooks=[bound_size])
             # yt-dlp's own repair of YouTube's fragmented audio needs ffmpeg on
             # PATH, which a Finder launch does not have, and a repair that fails
@@ -590,7 +592,7 @@ def run(req):
                     # the song.
                     if turn==2 or (turn==0 and 'unable to download video data: HTTP Error 403' not in str(exc)): raise
             if not path.is_file():
-                if (info.get('filesize') or info.get('filesize_approx') or 0)>32*1024*1024:
+                if (info.get('filesize') or info.get('filesize_approx') or 0)>most:
                     return {'url':info['url'],'headers':info.get('http_headers',{}),'seconds':info.get('duration',0)}
                 raise RuntimeError('Could not buffer this track')
             return {'file':str(path),'seconds':info.get('duration',0),'whole':make_whole(path)}

@@ -8,8 +8,9 @@ struct SmokeTest {
 
   func run() async {
     // Whatever hangs, this ends. Not a task on the main actor, which may be what hangs.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
-      print("smoke test FAILED: it took longer than 90 seconds")
+    let limit = model.launch.isSmokePlaying ? 900 : 90
+    DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(limit)) {
+      print("smoke test FAILED: it took longer than \(limit) seconds")
       exit(1)
     }
     guard let window = await window() else { finish("no window appeared") }
@@ -45,6 +46,7 @@ struct SmokeTest {
         finish("searching for \(words) gave \(model.search.state)")
       }
       passed += ", \(items.count) songs found, first \(first.title) by \(first.artist)"
+      if model.launch.isSmokePlaying { passed += await playThrough(items) }
     }
     finish(nil, passed)
   }
@@ -79,6 +81,28 @@ struct SmokeTest {
     return ", played, sought and went on to the next song"
   }
 
+  private func playThrough(_ items: [CatalogueItem]) async -> String {
+    let player = model.player, tracks = Array(items.compactMap { Track($0) }.prefix(2))
+    guard tracks.count == 2, let expected = tracks[0].length else { finish("not two songs to play") }
+    let pressed = ContinuousClock.now
+    player.setVolume(0)
+    player.play(tracks)
+    guard await eventually(within: 120, { player.phase == .playing && player.position > 0.5 }) else {
+      finish("the song did not play: \(player.phase), \(player.problem ?? "no problem reported")")
+    }
+    let wait = ContinuousClock.now - pressed, length = player.length
+    guard abs(length - expected) < 3 else { finish("it is \(length) s long and should be \(expected) s") }
+    var reached = 0.0
+    guard await eventually(within: length + 30, {
+      if player.current?.id == tracks[0].id { reached = max(reached, player.position) }
+      return player.current?.id == tracks[1].id && player.phase == .playing && player.position > 1
+    }) else { finish("the next song did not start: \(player.phase) at \(player.position) s, \(player.problem ?? "")") }
+    guard reached > length - 2 else { finish("the song broke off at \(reached) of \(length) s") }
+    player.pause()
+    return ", it started after \(wait.formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))),"
+      + " played all of its \(Duration.seconds(length).trackLength), and \(tracks[1].title) followed"
+  }
+
   private func writeTone(to url: URL, seconds: Double) throws {
     let file = try AVAudioFile(
       forWriting: url,
@@ -103,8 +127,8 @@ struct SmokeTest {
     return found
   }
 
-  private func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(10)
+  private func eventually(within seconds: Double = 10, _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(seconds)
     while !condition() {
       if ContinuousClock.now > deadline { return false }
       try? await Task.sleep(for: .milliseconds(50))

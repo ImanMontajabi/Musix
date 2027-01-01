@@ -100,6 +100,82 @@ public struct Catalogue: Sendable {
     return reply.items.elements
   }
 
+  /// What an album, a playlist or an artist has to show.
+  public struct Page: Sendable, Hashable {
+    public struct Section: Sendable, Hashable, Identifiable {
+      /// Empty for the songs of an album or playlist.
+      public var title: String
+      public var items: [CatalogueItem]
+      public var id: String { title }
+
+      public init(title: String, items: [CatalogueItem]) {
+        self.title = title
+        self.items = items
+      }
+    }
+
+    public var title: String
+    public var artist = ""
+    public var year = ""
+    public var artwork: URL?
+    public var sections: [Section]
+
+    public init(title: String, sections: [Section]) {
+      self.title = title
+      self.sections = sections
+    }
+  }
+
+  /// The page behind an album, playlist or artist. Nil for an item that has none.
+  public func page(of item: CatalogueItem) async throws -> Page? {
+    guard let id = item.browseID, [.album, .playlist, .artist].contains(item.kind) else { return nil }
+    struct Request: Encodable {
+      let op: String
+      let id: String
+      let limit = 500
+    }
+    struct Reply: Decodable {
+      struct Shelf: Decodable {
+        let title: String?
+        let items: Lenient<CatalogueItem>
+      }
+      let title: String?
+      let artist: String?
+      let year: String?
+      let art: String?
+      let items: Lenient<CatalogueItem>?
+      let sections: Lenient<Shelf>?
+    }
+    let reply: Reply = try await bridge.ask(Request(op: item.kind.rawValue, id: id))
+    var page = Page(title: reply.title.flatMap { $0.isEmpty ? nil : $0 } ?? item.title, sections: [])
+    page.artist = reply.artist ?? (item.kind == .album ? item.artist : "")
+    page.year = reply.year ?? ""
+    page.artwork = reply.art.flatMap { URL(string: $0) } ?? item.artwork
+    if let items = reply.items?.elements, !items.isEmpty { page.sections.append(.init(title: "", items: items)) }
+    for shelf in reply.sections?.elements ?? [] where !shelf.items.elements.isEmpty {
+      page.sections.append(.init(title: shelf.title ?? "", items: shelf.items.elements))
+    }
+    return page
+  }
+
+  /// Downloads the sound of `video` into `folder`, which must be empty and is the helper's to do with as it likes.
+  func download(_ video: String, into folder: URL) async throws -> URL {
+    struct Request: Encodable {
+      let op = "buffer"
+      let id: String
+      let directory: String
+      let quality = "standard"
+      // AVAudioFile opens no WebM.
+      let playable = ["m4a"]
+      let maxBytes = SongStore.mostPerSong
+    }
+    struct Reply: Decodable { let file: String? }
+    let reply: Reply = try await bridge.ask(
+      Request(id: video, directory: folder.path(percentEncoded: false)), timeout: .seconds(300))
+    guard let file = reply.file else { throw HelperError.tooLarge }
+    return URL(filePath: file)
+  }
+
   /// Starts the helper without using the network, to know that the Python that shipped works.
   public func checkHelper() async throws {
     struct Request: Encodable { let op = "local-lyrics" }

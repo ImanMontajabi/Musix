@@ -6,6 +6,8 @@ public enum HelperError: Error, Equatable {
   case timedOut
   /// It ended without an answer that can be read.
   case noReply
+  /// A recording too long to be kept.
+  case tooLarge
   /// What the helper itself reported.
   case failed(String)
 }
