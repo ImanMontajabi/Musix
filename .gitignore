@@ -1,8 +1,10 @@
 # Public source allowlist. Review new top-level paths and assets before adding them.
 /*
 !/.gitignore
+!/.github/
 !/CLAUDE.md
 !/README.md
+!/SECURITY.md
 !/docs/
 !/LICENSE
 !/NOTICE
@@ -35,6 +37,7 @@
 /scripts/*
 !/scripts/*.sh
 !/scripts/*.py
+!/scripts/*.swift
 /tests/*
 !/tests/*.cpp
 !/tests/*.h
@@ -85,13 +88,16 @@ settings.json
 .idea/
 .vscode/
 
-# The README, CLAUDE.md and the docs/ guide are the only Markdown in the
-# public repository.
+# The README, CLAUDE.md, the docs/ guide and what GitHub reads (the security
+# policy, the pull request template) are the only Markdown in the public
+# repository.
 *.[mM][dD]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
 !/README.md
 !/docs/*.md
 !/CLAUDE.md
+!/SECURITY.md
+!/.github/*.md
 
 # macOS packaging: the release build, the downloaded and compiled payloads it
 # reuses, and the artifacts it produces.

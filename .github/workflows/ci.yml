@@ -1,0 +1,105 @@
+name: CI
+
+# Every pull request: the Swift app's unit tests, and a Release build packed into a DMG (downloadable from the run).
+# Until project.yml exists there is no Swift app, and both jobs pass with a notice. The C++/Qt app is not built
+# here: scripts/release-checks.sh is its gate, and runs locally.
+#
+# Label and title edits do not trigger this workflow (changelog.yml handles them): a run whose jobs are skipped
+# counts as passed for a required check, so an edit could turn a red pull request green.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Is there a Swift app?
+    runs-on: ubuntu-latest
+    outputs:
+      runner: ${{ steps.plan.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # xcode-27 is the only hosted image with the macOS 27 SDK. The MACOS_RUNNER repository variable replaces it
+      # without a pull request when that image is unavailable.
+      - name: Choose the runner
+        id: plan
+        env:
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
+        run: |
+          if [ -f project.yml ]; then echo "runner=$MACOS_RUNNER"; else echo "runner=ubuntu-latest"; fi >> "$GITHUB_OUTPUT"
+
+  # `!cancelled()` and the fallback runner: if `plan` fails these still run, because a skipped job would pass.
+  test:
+    name: Build and test
+    needs: plan
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.plan.outputs.runner || 'xcode-27' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: No Swift project yet
+        if: hashFiles('project.yml') == ''
+        run: echo "::notice::No project.yml on this branch, so there is no Swift app to test."
+
+      - uses: ./.github/actions/setup-macos
+        if: hashFiles('project.yml') != ''
+
+      - name: Unit tests
+        if: hashFiles('project.yml') != ''
+        env:
+          TEST_RUNNER_MUSIX_SKIP_GOLDENS: "1" # snapshot goldens are compared locally (rendered at another scale here)
+        run: scripts/test-swift.sh "$RUNNER_TEMP/MusixTests.xcresult"
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MusixTests.xcresult
+          path: ${{ runner.temp }}/MusixTests.xcresult
+          if-no-files-found: ignore
+
+  package:
+    name: Release build and DMG
+    needs: plan
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.plan.outputs.runner || 'xcode-27' }}
+    timeout-minutes: 45
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: No Swift project yet
+        if: hashFiles('project.yml') == ''
+        run: echo "::notice::No project.yml on this branch, so there is no Swift app to package."
+
+      - uses: ./.github/actions/setup-macos
+        if: hashFiles('project.yml') != ''
+        with:
+          dmg: "true"
+
+      - name: Build Musix.app
+        if: hashFiles('project.yml') != ''
+        run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
+
+      - name: Pack DMG
+        if: hashFiles('project.yml') != ''
+        run: scripts/make-dmg.sh "$RUNNER_TEMP/out/Musix.app" "$RUNNER_TEMP/out/Musix-pr$PR-arm64.dmg"
+
+      - name: Upload DMG
+        if: hashFiles('project.yml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Musix-pr${{ github.event.pull_request.number }}-arm64
+          path: |
+            ${{ runner.temp }}/out/*.dmg
+            ${{ runner.temp }}/out/*.dmg.sha256
+          retention-days: 7

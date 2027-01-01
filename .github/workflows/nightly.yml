@@ -1,0 +1,124 @@
+name: Nightly
+
+# Every merge into swift publishes a pre-release: v<Version>-nightly.<YYYYMMDD>.<short sha>, with the DMG, its
+# SHA-256 and the unreleased notes compiled from changelog.d/ (the fragments stay until a stable release). Only
+# the newest five nightlies are kept. Until project.yml exists it ends with a notice and publishes nothing.
+# When the rewrite merges into main and swift is retired, change `swift` to `main` here (twice).
+on:
+  push:
+    branches: [swift]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.gate.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Is there a Swift app to publish?
+        id: gate
+        run: |
+          set -euo pipefail
+          build=false
+          if [ "$GITHUB_REF" != refs/heads/swift ]; then
+            echo "::notice::Nightlies are built from swift, not $GITHUB_REF: nothing to publish."
+          elif [ ! -f project.yml ]; then
+            echo "::notice::No project.yml on swift yet: nothing to build, and no pre-release is published."
+          else
+            build=true
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  nightly:
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
+    runs-on: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 45
+    permissions:
+      contents: write # the pre-release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags, for the "since" line
+
+      - uses: ./.github/actions/setup-macos
+        with:
+          dmg: "true"
+
+      - name: Nightly version
+        id: ver
+        run: |
+          set -euo pipefail
+          version="$(scripts/version.sh get)"
+          tag="v${version}-nightly.$(date -u +%Y%m%d).$(git rev-parse --short=7 HEAD)"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "last=$(git tag -l 'v*' | grep -v -e '-' | sort -V | tail -n1)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build Musix.app
+        run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
+
+      - name: Pack DMG
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: scripts/make-dmg.sh "$RUNNER_TEMP/out/Musix.app" "$RUNNER_TEMP/out/Musix-$TAG-arm64.dmg"
+
+      - name: Release notes
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          LAST: ${{ steps.ver.outputs.last }}
+        run: |
+          set -euo pipefail
+          sha="$(cut -d' ' -f1 "$RUNNER_TEMP"/out/*.dmg.sha256)"
+          macos="$(plutil -extract LSMinimumSystemVersion raw "$RUNNER_TEMP/out/Musix.app/Contents/Info.plist")"
+          {
+            echo "**Nightly build of \`swift\`** toward Musix $VERSION, commit ${GITHUB_SHA::7}. For testing: not a stable release."
+            echo
+            echo "Ad-hoc signed, Apple Silicon, macOS $macos or later. macOS asks before the first launch: System Settings › Privacy & Security › Open Anyway."
+            echo
+            python3 -I scripts/changelog.py render --level 3 | sed "1s/.*/### Changes since ${LAST:-the first release}/"
+            echo
+            echo "SHA-256 of \`Musix-$TAG-arm64.dmg\`: \`$sha\`"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/out/*.dmg "$RUNNER_TEMP"/out/*.dmg.sha256)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run of the same commit on the same day replaces the files.
+            gh release upload "$TAG" "${files[@]}" --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Musix $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      # Only tags shaped like a nightly's: v0.15.1 is a pre-release too, and stays.
+      - name: Keep the newest five nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.")))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+          while read -r old; do
+            echo "deleting $old"
+            gh release delete "$old" --yes --cleanup-tag
+          done
