@@ -3,14 +3,8 @@ import MusixKit
 
 enum SongFileError: Error, Equatable {
   case missing
-  case unsupportedSource
 
-  var text: String {
-    switch self {
-    case .missing: String(localized: "The file is no longer there.")
-    case .unsupportedSource: String(localized: "Musix can’t play songs from this source yet.")
-    }
-  }
+  var text: String { String(localized: "The file is no longer there.") }
 }
 
 /// Where the sound of a song is, as the engine takes it.
@@ -21,17 +15,18 @@ nonisolated protocol SongFiles: Sendable {
   func source(of track: Track) async throws -> AudioEngine.Song.Source
 }
 
-/// The songs of this Musix: the user's own files, and YouTube's by way of the cache.
+/// The songs of this Musix: the user's own files, and the others by way of their caches.
 nonisolated struct AllSongFiles: SongFiles {
   let store: SongStore
   let telegram: TelegramSongs
+  let servers: ServerSongs
 
   func isAtHand(_ track: Track) -> Bool {
     switch track.origin {
     case .file: true
     case .youtube(let video): store.cached(video) != nil
     case .telegram: telegram.file(of: track.id) != nil
-    case .server: false
+    case .server: servers.cached(track) != nil
     }
   }
 
@@ -42,7 +37,7 @@ nonisolated struct AllSongFiles: SongFiles {
       return .file(URL(filePath: path))
     case .youtube(let video): return try await store.song(video)
     case .telegram: return try await telegram.song(track)
-    case .server: throw SongFileError.unsupportedSource
+    case .server: return try await servers.song(track)
     }
   }
 }

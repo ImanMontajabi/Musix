@@ -37,6 +37,7 @@ struct RoutePage: View {
       let tracks = library.library.favourites
       collection(String(localized: "Favourites"), "", tracks.first?.artwork, tracks)
     case .catalogue(let item): CataloguePage(item: item, catalogue: catalogue)
+    case .server(let item): ServerItemPage(item: item)
     }
   }
 

@@ -8,6 +8,7 @@ struct SettingsView: View {
     TabView(selection: $navigation.settingsTab) {
       Tab("Playback", systemImage: "play.circle", value: .playback) { PlaybackSettings() }
       Tab("Music Folders", systemImage: "folder", value: .folders) { FolderSettings() }
+      Tab("Music Servers", systemImage: "server.rack", value: .servers) { ServerSettings() }
       Tab("Telegram", systemImage: "paperplane", value: .telegram) { TelegramSettings() }
     }
     .frame(width: 560, height: 440)

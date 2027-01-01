@@ -23,7 +23,7 @@ struct NavigationTests {
   }
 
   @Test func theSidebarListsEveryPlaceOnce() {
-    let listed = Destination.browse + Destination.library
+    let listed = Destination.browse + Destination.library + Destination.elsewhere
     #expect(listed.count == Destination.allCases.count)
     #expect(Set(listed) == Set(Destination.allCases))
   }

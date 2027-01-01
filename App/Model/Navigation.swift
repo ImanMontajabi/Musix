@@ -4,10 +4,12 @@ import SwiftUI
 
 /// A place the sidebar leads to.
 enum Destination: String, CaseIterable, Identifiable {
-  case home, search, songs, albums, artists, playlists
+  case home, search, songs, albums, artists, playlists, servers
 
   static let browse: [Destination] = [.home, .search]
   static let library: [Destination] = [.songs, .albums, .artists, .playlists]
+  /// Shown once there is an account on a music server.
+  static let elsewhere: [Destination] = [.servers]
 
   var id: Self { self }
 
@@ -19,6 +21,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case .albums: "Albums"
     case .artists: "Artists"
     case .playlists: "Playlists"
+    case .servers: "Music Server"
     }
   }
 
@@ -30,6 +33,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case .albums: "square.stack"
     case .artists: "music.microphone"
     case .playlists: "music.note.list"
+    case .servers: "server.rack"
     }
   }
 
@@ -42,6 +46,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case .albums: "Albums you add will show up here."
     case .artists: "Artists you add will show up here."
     case .playlists: "Playlists you make will show up here."
+    case .servers: "Sign in to your Navidrome, Jellyfin or other Subsonic server."
     }
   }
 }
@@ -54,9 +59,11 @@ enum Route: Hashable {
   case favourites
   /// An album, artist or playlist of YouTube Music.
   case catalogue(CatalogueItem)
+  /// An album, artist, playlist or genre on a music server.
+  case server(ServerItem)
 }
 
-enum SettingsTab: String { case playback, folders, telegram }
+enum SettingsTab: String { case playback, folders, servers, telegram }
 
 /// Where the main window is.
 @MainActor @Observable
@@ -81,4 +88,7 @@ final class Navigation {
   /// What has been opened on top of it.
   var path: [Route] = []
   var showsQueue = false
+  /// Which music server is looked at, when there are several, and which part of it.
+  var serverAccount: ServerAccount.ID?
+  var serverSection = ServerSection.albums
 }

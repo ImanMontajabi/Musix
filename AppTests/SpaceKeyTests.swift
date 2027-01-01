@@ -17,7 +17,7 @@ struct SpaceKeyTests {
       contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(
-      rootView: TrackList(setup.tracks("abc")).environment(player).environment(setup.library).environment(setup.telegram))
+      rootView: TrackList(setup.tracks("abc")).environment(player).environment(setup.library).environment(setup.telegram).environment(setup.servers))
     window.orderFront(nil)
     defer { window.close() }
     var list: NSView?

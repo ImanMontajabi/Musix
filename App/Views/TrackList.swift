@@ -22,26 +22,47 @@ struct TrackEntry: Identifiable, Equatable {
   }
 }
 
+/// What can be done to a list of songs that is the person's to change.
+struct TrackEdits {
+  let remove: (IndexSet) -> Void
+  let move: (IndexSet, Int) -> Void
+}
+
 /// Songs in a list: double-click or Return plays from there on.
 struct TrackList<Header: View>: View {
   let entries: [TrackEntry]
+  let edits: TrackEdits?
+  /// Called when the last song comes into sight, for a list that has more.
+  let whenAtEnd: (() -> Void)?
   let header: Header
 
   @Environment(Player.self) private var player
   @State private var selection: Set<TrackEntry.ID> = []
 
-  init(_ tracks: [Track], @ViewBuilder header: () -> Header) {
+  init(
+    _ tracks: [Track], edits: TrackEdits? = nil, whenAtEnd: (() -> Void)? = nil, @ViewBuilder header: () -> Header
+  ) {
     entries = TrackEntry.entries(of: tracks)
+    self.edits = edits
+    self.whenAtEnd = whenAtEnd
     self.header = header()
   }
 
   var body: some View {
     List(selection: $selection) {
       header
-      ForEach(entries) { TrackRow(track: $0.track) }
+      ForEach(entries) { entry in
+        TrackRow(track: entry.track).onAppear { if entry.index == entries.count - 1 { whenAtEnd?() } }
+      }
+      .onMove(perform: edits?.move)
     }
+    .onDeleteCommand(perform: edits.map { edits in { edits.remove(places(selection)) } })
     .contextMenu(forSelectionType: TrackEntry.ID.self) { ids in
       TrackMenu(tracks: tracks(ids))
+      if let edits, !ids.isEmpty {
+        Divider()
+        Button("Remove from Playlist", role: .destructive) { edits.remove(places(ids)) }
+      }
     } primaryAction: { ids in
       if let first = entries.first(where: { ids.contains($0.id) }) {
         player.play(entries.map(\.track), at: first.index)
@@ -49,6 +70,10 @@ struct TrackList<Header: View>: View {
     }
     .spacePlays()
     .accessibilityIdentifier("tracks")
+  }
+
+  private func places(_ ids: Set<TrackEntry.ID>) -> IndexSet {
+    IndexSet(entries.filter { ids.contains($0.id) }.map(\.index))
   }
 
   private func tracks(_ ids: Set<TrackEntry.ID>) -> [Track] {
@@ -74,7 +99,7 @@ private struct SpacePlays: ViewModifier {
 }
 
 extension TrackList where Header == EmptyView {
-  init(_ tracks: [Track]) { self.init(tracks) { EmptyView() } }
+  init(_ tracks: [Track], whenAtEnd: (() -> Void)? = nil) { self.init(tracks, whenAtEnd: whenAtEnd) { EmptyView() } }
 }
 
 struct TrackRow: View {
@@ -133,18 +158,21 @@ struct TrackMenu: View {
   @Environment(Player.self) private var player
   @Environment(LibraryModel.self) private var library
   @Environment(Telegram.self) private var telegram
+  @Environment(Servers.self) private var servers
 
   var body: some View {
     if !tracks.isEmpty {
+      let likes = Likes(library: library, servers: servers)
       Button("Play") { player.play(tracks) }
       Button("Play Next") { player.playNext(tracks) }
       Button("Add to Queue") { player.addToQueue(tracks) }
       Divider()
-      if tracks.allSatisfy({ library.favouriteIDs.contains($0.id) }) {
-        Button("Remove from Favourites") { library.setFavourite(false, tracks) }
+      if tracks.allSatisfy(likes.contains) {
+        Button("Remove from Favourites") { likes.set(false, tracks) }
       } else {
-        Button("Add to Favourites") { library.setFavourite(true, tracks) }
+        Button("Add to Favourites") { likes.set(true, tracks) }
       }
+      ServerTrackMenu(tracks: servers.reachable(tracks))
       let chatted = tracks.filter { if case .telegram = $0.origin { true } else { false } }
       if !chatted.isEmpty {
         Divider()

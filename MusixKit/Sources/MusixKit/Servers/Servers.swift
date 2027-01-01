@@ -21,6 +21,7 @@ public final class Servers {
   private let connection: ServerConnection
   private let version: String
   private let folder: URL
+  private let importedSettings: URL
   private var file: URL { folder.appending(path: "accounts.json") }
   /// The reports of each account, one after another: they count only in order.
   @ObservationIgnored private var reports: [ServerAccount.ID: Task<Void, Never>] = [:]
@@ -28,6 +29,7 @@ public final class Servers {
   public init(profile: Profile, version: String, network: NetworkSettings = .system) {
     self.version = version
     folder = profile.data.appending(path: "servers", directoryHint: .isDirectory)
+    importedSettings = profile.data.appending(path: "imported/settings.plist")
     connection = ServerConnection(network: network)
     songs = ServerSongs(
       directory: directory, connection: connection,
@@ -47,6 +49,16 @@ public final class Servers {
   }
 
   // MARK: Accounts
+
+  /// The server 0.19.x was signed in to, unless this Musix is too.
+  public func remembered(_ kind: ServerKind) -> (address: String, username: String)? {
+    guard let data = try? Data(contentsOf: importedSettings),
+      let old = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+      let address = old["\(kind.rawValue)/address"] as? String, !address.isEmpty,
+      !accounts.contains(where: { $0.kind == kind && $0.address == address })
+    else { return nil }
+    return (address, old["\(kind.rawValue)/username"] as? String ?? "")
+  }
 
   public func signIn(to kind: ServerKind, address: String, username: String, password: String) async throws {
     let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -138,6 +150,9 @@ public final class Servers {
 
   // MARK: Looking around
 
+  /// Has what is on the screen asked for again.
+  public func reload() { changes += 1 }
+
   public func browse(_ what: ServerBrowse, on id: ServerAccount.ID, from offset: Int = 0) async throws -> ServerPage {
     let page = try await server(id).browse(what, from: offset)
     for item in page.items where item.kind == .song {
@@ -157,7 +172,9 @@ public final class Servers {
   // MARK: Songs
 
   /// The songs that are on a server this Mac is signed in to.
-  public func reachable(_ tracks: [Track]) -> [Track] { tracks.filter { directory.find($0) != nil } }
+  public func reachable(_ tracks: [Track]) -> [Track] {
+    accounts.isEmpty ? [] : tracks.filter { directory.find($0) != nil }
+  }
   /// Jellyfin knows only stars.
   public func canRate(_ track: Track) -> Bool { directory.find(track)?.0.account.kind == .subsonic }
 
