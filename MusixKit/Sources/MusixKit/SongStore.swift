@@ -1,7 +1,17 @@
 import Foundation
 
-/// YouTube songs: played while they come down, and the ones played last stay in the cache as files, so that going back
-/// to one needs no network.
+/// How one song can be had.
+struct SongSource: Sendable {
+  /// In seconds, as the source says.
+  var length: Double?
+  /// Piece by piece. The number is how many addresses in a row were no good.
+  var address: @Sendable (Int) async throws -> StreamAddress
+  /// Whole, into an empty folder, when that does not work. `isReadable` is false when it came but macOS cannot decode it.
+  var fetch: @Sendable (_ folder: URL, _ isReadable: Bool) async throws -> URL
+}
+
+/// Songs from the internet: played while they come down, and the ones played last stay in the cache as files, so that
+/// going back to one needs no network.
 public actor SongStore {
   /// For a song that cannot be streamed. About five hours at the quality YouTube gives.
   static let mostPerSong = 300 << 20
@@ -19,8 +29,8 @@ public actor SongStore {
   private let mostSongs: Int
   private let mostBytes: Int
   private let session: URLSession
-  private let address: @Sendable (String, Int) async throws -> StreamAddress
-  private let fetch: @Sendable (String, URL) async throws -> URL
+  /// For a song that is asked for by its name alone: a video of YouTube's.
+  private let usual: @Sendable (String) -> SongSource
   private var openings: [String: Opening] = [:]
   /// The ones that play or are about to. Who plays them keeps them, not this.
   private var streams: [String: Weak] = [:]
@@ -48,8 +58,7 @@ public actor SongStore {
     self.mostSongs = mostSongs
     self.mostBytes = mostBytes
     self.session = session
-    self.address = address
-    self.fetch = fetch
+    usual = { song in SongSource(address: { try await address(song, $0) }, fetch: { folder, _ in try await fetch(song, folder) }) }
   }
 
   /// Nil when it has to be fetched first.
@@ -60,14 +69,16 @@ public actor SongStore {
 
   /// The song, ready to be played: as a file if it is there, and otherwise as a stream that has begun. What nobody
   /// waits for any more is stopped.
-  public func song(_ video: String) async throws -> Source {
+  public func song(_ video: String) async throws -> Source { try await song(video, from: usual(video)) }
+
+  func song(_ video: String, from source: SongSource) async throws -> Source {
     tidy()
     if let file = cached(video) {
       touch(file)
       return .file(file)
     }
     if let stream = streams[video]?.stream, stream.error == nil { return .stream(stream) }
-    let opening = openings[video] ?? open(video), waiter = UUID()
+    let opening = openings[video] ?? open(video, source), waiter = UUID()
     openings[video] = opening
     openings[video]?.waiting.insert(waiter)
     defer { leave(video, opening.task, waiter) }
@@ -80,20 +91,21 @@ public actor SongStore {
     }
   }
 
-  private func open(_ video: String) -> Opening {
+  private func open(_ video: String, _ source: SongSource) -> Opening {
     Opening(
       task: Task {
-        do { return .stream(try await stream(video)) } catch StreamError.notStreamable {
-          return .file(try await whole(video))
+        do { return .stream(try await stream(video, source)) } catch StreamError.notStreamable {
+          return .file(try await whole(video, source, isReadable: true))
+        } catch AudioEngine.Problem.unsupported {
+          return .file(try await whole(video, source, isReadable: false))
         }
       })
   }
 
-  private func stream(_ video: String) async throws -> SongStream {
-    let address = address
+  private func stream(_ video: String, _ source: SongSource) async throws -> SongStream {
     let stream = try await SongStream.open(
       in: partial.appending(path: UUID().uuidString, directoryHint: .isDirectory), session: session,
-      address: { try await address(video, $0) },
+      length: source.length, address: source.address,
       whenWhole: { [weak self] in await self?.keep($0, as: video) })
     streams = streams.filter { $0.value.stream != nil }
     streams[video] = Weak(stream: stream)
@@ -101,12 +113,12 @@ public actor SongStore {
   }
 
   /// For what cannot be streamed.
-  private func whole(_ video: String) async throws -> URL {
+  private func whole(_ video: String, _ source: SongSource, isReadable: Bool) async throws -> URL {
     // A folder to itself: the helper empties the one it is given.
     let partial = partial.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: partial) }
-    let fetched = try await fetch(video, partial)
+    let fetched = try await source.fetch(partial, isReadable)
     try Task.checkCancellation()
     return keep(fetched, as: video) ?? fetched
   }
@@ -132,6 +144,9 @@ public actor SongStore {
   }
 
   // MARK: Files
+
+  /// What plays goes on: a file that is open stays until it is closed.
+  func clear() { try? FileManager.default.removeItem(at: folder) }
 
   private nonisolated var partial: URL { folder.appending(path: "partial", directoryHint: .isDirectory) }
 

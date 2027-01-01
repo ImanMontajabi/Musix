@@ -41,14 +41,18 @@ public final class SongStream: Sendable {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     do {
       let file = try PartialFile(folder.appending(path: "song"))
+      // A page that says what is wrong can come down whole too. Only what can be played is a song.
+      let (isSong, found) = AsyncStream<Void>.makeStream()
       let task = Task {
         await SongDownload(file: file, session: session, address: address, pauses: pauses).run()
-        if file.isWhole { await whenWhole(file.url) }
+        if file.isWhole { for await _ in isSong { await whenWhole(file.url) } }
       }
       do {
-        let (found, fragments) = try await look(at: file)
+        let (exact, fragments) = try await look(at: file)
+        found.yield()
+        found.finish()
         return SongStream(
-          length: found ?? length ?? 0, file: file, fragments: fragments, task: task, folder: folder,
+          length: exact ?? length ?? 0, file: file, fragments: fragments, task: task, folder: folder,
           lease: lease)
       } catch {
         task.cancel()
