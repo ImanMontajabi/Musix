@@ -24,7 +24,7 @@ MDialog {
     contentItem: SungText {
         objectName: "updateDialogText"
         text: dialog.mode==="available" ? "Download opens its release page on GitHub, with the DMG and what changed. Musix never installs a new version of itself."
-            : dialog.mode==="current" ? "Musix "+updates.currentVersion+" is the newest version."
+            : dialog.mode==="current" ? "Musix "+updates.currentVersion+" is the newest version"+(updates.heldBack ? " for this version of macOS. "+updates.heldBack : ".")
             : dialog.message
         wrapMode: Text.Wrap; color: Theme.muted; font.pixelSize: Theme.bodyMedium
     }
