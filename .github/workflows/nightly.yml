@@ -77,6 +77,14 @@ jobs:
       - name: Build Musix.app
         run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
 
+      # On the Python and ffmpeg that were just bundled, not on the runner's.
+      - name: Helper tests
+        run: scripts/test-helpers.sh
+
+      # The app as it ships, started the way Finder starts it.
+      - name: Smoke test
+        run: scripts/smoke-test.sh "$RUNNER_TEMP/out/Musix.app"
+
       - name: Pack DMG
         env:
           TAG: ${{ steps.ver.outputs.tag }}
@@ -110,7 +118,8 @@ jobs:
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
-          files=("$RUNNER_TEMP"/out/*.dmg "$RUNNER_TEMP"/out/*.dmg.sha256)
+          # With ffmpeg's source, which its licence (LGPL) asks for wherever the app is offered.
+          files=("$RUNNER_TEMP"/out/*.dmg "$RUNNER_TEMP"/out/*.dmg.sha256 "$GITHUB_WORKSPACE"/.build/payload/ffmpeg-*.tar.xz)
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run of the same commit on the same day replaces the files.
             gh release upload "$TAG" "${files[@]}" --clobber

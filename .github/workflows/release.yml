@@ -85,6 +85,14 @@ jobs:
       - name: Build Musix.app
         run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
 
+      # On the Python and ffmpeg that were just bundled, not on the runner's.
+      - name: Helper tests
+        run: scripts/test-helpers.sh
+
+      # The app as it ships, started the way Finder starts it.
+      - name: Smoke test
+        run: scripts/smoke-test.sh "$RUNNER_TEMP/out/Musix.app"
+
       - name: Pack DMG
         run: scripts/make-dmg.sh "$RUNNER_TEMP/out/Musix.app" "$RUNNER_TEMP/out/Musix-$VERSION-arm64.dmg"
 
@@ -111,7 +119,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # With ffmpeg's source, which its licence (LGPL) asks for wherever the app is offered.
           gh release create "v$VERSION" "$RUNNER_TEMP"/out/*.dmg "$RUNNER_TEMP"/out/*.dmg.sha256 \
+            "$GITHUB_WORKSPACE"/.build/payload/ffmpeg-*.tar.xz \
             --target "$GITHUB_SHA" --latest --title "Musix $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
   # The notes go into CHANGELOG.md on main and Version moves to the next minor, as a PR: main is protected.

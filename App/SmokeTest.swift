@@ -1,20 +1,47 @@
 import AppKit
+import MusixKit
 
 /// `--smoke-test`: goes through the running app the way a person would, and exits with 0 only if it all worked.
 struct SmokeTest {
-  let navigation: Navigation
+  let model: AppModel
 
   func run() async {
+    // Whatever hangs, this ends. Not a task on the main actor, which may be what hangs.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
+      print("smoke test FAILED: it took longer than 90 seconds")
+      exit(1)
+    }
     guard let window = await window() else { finish("no window appeared") }
     for destination in Destination.allCases {
-      navigation.selection = destination
+      model.navigation.selection = destination
       let title = String(localized: destination.title)
       // The title is set by the page itself, so it changes only once that page is on screen.
       guard await eventually({ window.title == title }) else {
         finish("\(destination.rawValue) did not open: the window says \(window.title)")
       }
     }
-    finish(nil)
+    do {
+      // Once on the runtime in the bundle, as on a first launch, and once on the copy made from it.
+      try await model.catalogue.checkHelper()
+      await model.helpers.prepare(updatingResolver: false)
+      let copy = model.launch.profile.data.appending(path: "runtime/bin/python3").path(percentEncoded: false)
+      guard FileManager.default.isExecutableFile(atPath: copy) else { finish("the runtime was not copied") }
+      try await model.catalogue.checkHelper()
+    } catch {
+      finish("the helper does not work: \(error)")
+    }
+    var passed = "window shown, every page opened, helper answered"
+    if let words = model.launch.smokeSearch {
+      model.navigation.selection = .search
+      model.search.query = words
+      model.search.search()
+      await model.search.finish()
+      guard case .found(let items) = model.search.state, let first = items.first else {
+        finish("searching for \(words) gave \(model.search.state)")
+      }
+      passed += ", \(items.count) songs found, first \(first.title) by \(first.artist)"
+    }
+    finish(nil, passed)
   }
 
   private func window() async -> NSWindow? {
@@ -35,9 +62,9 @@ struct SmokeTest {
     return true
   }
 
-  private func finish(_ failure: String?) -> Never {
-    let line = failure.map { "smoke test FAILED: \($0)" } ?? "smoke test passed: window shown, every page opened"
-    print(line)
+  private func finish(_ failure: String?, _ passed: String = "") -> Never {
+    print(failure.map { "smoke test FAILED: \($0)" } ?? "smoke test passed: \(passed)")
+    model.helpers.stopAll()
     exit(failure == nil ? 0 : 1)
   }
 }

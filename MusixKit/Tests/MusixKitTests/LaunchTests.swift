@@ -101,5 +101,7 @@ final class LaunchTests {
     let root = scratch.appending(path: "profile").path(percentEncoded: false)
     #expect(try launch(root, arguments: ["--smoke-test"]).isSmokeTest)
     #expect(try !launch(root).isSmokeTest)
+    #expect(try launch(root, arguments: ["--smoke-test", "--smoke-search=two words"]).smokeSearch == "two words")
+    #expect(try launch(root, arguments: ["--smoke-search="]).smokeSearch == nil)
   }
 }

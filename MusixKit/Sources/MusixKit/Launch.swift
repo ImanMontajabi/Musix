@@ -5,6 +5,13 @@ public struct Launch: Sendable, Equatable {
   public let profile: Profile
   /// `--smoke-test`: exercise the running app, then exit with 0 only if everything worked.
   public let isSmokeTest: Bool
+  /// `--smoke-search=<words>`: the smoke test also searches YouTube Music for them. The only part that goes online.
+  ///
+  /// One argument, because AppKit takes a word of its own for a file to open, and then opens no window.
+  public let smokeSearch: String?
+
+  /// Started by Xcode to run the unit tests in, so it does nothing of its own.
+  public let isTestHost: Bool
 
   public enum Refusal: Error, Equatable, CustomStringConvertible {
     case needsProfile
@@ -26,6 +33,8 @@ public struct Launch: Sendable, Equatable {
     arguments: [String], environment: [String: String], needsProfile: Bool, folders: UserFolders = .current
   ) throws(Refusal) {
     isSmokeTest = arguments.contains("--smoke-test")
+    isTestHost = environment["XCTestConfigurationFilePath"] != nil
+    smokeSearch = arguments.compactMap { $0.wholeMatch(of: /--smoke-search=(.+)/)?.1 }.first.map(String.init)
     guard let path = environment["MUSIX_PROFILE"], !path.isEmpty else {
       if needsProfile || isSmokeTest { throw .needsProfile }
       profile = Profile(in: folders)
