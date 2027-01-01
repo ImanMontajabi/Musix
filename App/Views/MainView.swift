@@ -23,10 +23,11 @@ struct MainView: View {
       }
       .environment(\.openRoute, OpenRoute(navigation: navigation))
       .inspector(isPresented: $navigation.showsQueue) {
-        QueueView().inspectorColumnWidth(min: 220, ideal: 280, max: 400)
+        QueueView().inspectorColumnWidth(min: 220, ideal: 230, max: 400)
       }
     }
-    .frame(minWidth: 820, minHeight: 480)
+    // With less, the queue pushes the sidebar out of the window.
+    .frame(minWidth: navigation.showsQueue ? 1020 : 820, minHeight: 480)
     .telegramNotice(telegram)
     .serverNotice(servers)
     .environment(navigation)

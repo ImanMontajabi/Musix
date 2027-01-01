@@ -115,4 +115,11 @@ final class LaunchTests {
     #expect(try launch(root, arguments: ["--smoke-test", "--smoke-search=two words"]).smokeSearch == "two words")
     #expect(try launch(root, arguments: ["--smoke-search="]).smokeSearch == nil)
   }
+
+  @Test(arguments: [("820x480", CGSize(width: 820, height: 480)), ("820", nil), ("ax480", nil), ("", nil)])
+  func aWindowSizeIsTwoNumbers(text: String, size: CGSize?) throws {
+    let launch = try Launch(
+      arguments: ["Musix", "--window=\(text)"], environment: ["MUSIX_PROFILE": "/nowhere/musix"], needsProfile: true)
+    #expect(launch.windowSize == size)
+  }
 }

@@ -86,6 +86,11 @@ final class AppModel {
     case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
     default: break
     }
+    // Not smaller than a person could drag it.
+    if let size = launch.windowSize, let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+      window.setContentSize(
+        NSSize(width: max(size.width, window.contentMinSize.width), height: max(size.height, window.contentMinSize.height)))
+    }
     navigation.showsQueue = launch.showsQueue
     if launch.isPlaying { player.play() }
     guard let page = launch.page else { return }
