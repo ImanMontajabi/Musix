@@ -2,7 +2,7 @@ import AVFAudio
 import Foundation
 import os
 
-/// Plays songs from files, one after another without a gap or overlapping.
+/// Plays songs, from files and while they come down, one after another without a gap or overlapping.
 ///
 /// It knows the song that plays and the one after it. Which those are, and what happens when neither is left, is the
 /// queue's business: it hears through `events`.
@@ -10,14 +10,29 @@ public actor AudioEngine {
   public struct Song: Sendable, Equatable {
     /// One playing of a song: the same song twice in a row is two of these.
     public let id: UUID
-    public let file: URL
+    public let source: Source
     /// What the samples are multiplied by, 1 for no change.
     public let gain: Float
 
-    public init(id: UUID = UUID(), file: URL, gain: Float = 1) {
+    public init(id: UUID = UUID(), _ source: Source, gain: Float = 1) {
       self.id = id
-      self.file = file
+      self.source = source
       self.gain = gain
+    }
+
+    public init(id: UUID = UUID(), file: URL, gain: Float = 1) { self.init(id: id, .file(file), gain: gain) }
+
+    public enum Source: Sendable, Equatable {
+      case file(URL)
+      case stream(SongStream)
+
+      public static func == (a: Source, b: Source) -> Bool {
+        switch (a, b) {
+        case (.file(let a), .file(let b)): a == b
+        case (.stream(let a), .stream(let b)): a === b
+        default: false
+        }
+      }
     }
   }
 
@@ -26,8 +41,11 @@ public actor AudioEngine {
     case advanced(to: UUID)
     /// The last song is over, and nothing was to follow it.
     case ended
-    /// This song cannot be played. If it was the next one, the one before it plays on.
-    case failed(UUID)
+    /// This song cannot be played. If it was the next one, the one before it plays on. Otherwise it has broken off,
+    /// and `StreamError` says why.
+    case failed(UUID, StreamError?)
+    /// It has to wait for more of the song to come, or no longer has to.
+    case waiting(Bool)
     /// What it was playing to went away, and it has paused.
     case outputLost
     /// There is nothing to play to. It has paused.
@@ -40,8 +58,15 @@ public actor AudioEngine {
     public var position: Double = 0
     public var length: Double = 0
     public var isPlaying = false
+    /// It is to play, and plays as soon as more of the song has come.
+    public var isWaiting = false
+    /// How much of the song is on this Mac, from 0 to 1.
+    public var arrived = 1.0
 
-    public init(song: UUID? = nil, position: Double = 0, length: Double = 0, isPlaying: Bool = false) {
+    public init(
+      song: UUID? = nil, position: Double = 0, length: Double = 0, isPlaying: Bool = false, isWaiting: Bool = false
+    ) {
+      self.isWaiting = isWaiting
       self.song = song
       self.position = position
       self.length = length
@@ -56,6 +81,10 @@ public actor AudioEngine {
   private static let chunk = 0.5
   private static let pace = 0.5
   private static let fadePace = 0.02
+  private static let waitingPace = 0.05
+  /// How much of a stream has to be there to start with it, and to go on after it ran dry.
+  private static let enough = 1.0
+  private static let enoughAgain = 2.5
 
   public nonisolated let events: AsyncStream<Event>
   private let report: AsyncStream<Event>.Continuation
@@ -74,7 +103,9 @@ public actor AudioEngine {
 
   private struct Lane {
     var stretches: [Stretch] = []
-    var reader: SongReader?
+    var feed: (any SongFeed)?
+    /// Why the song breaks off where its sound ends.
+    var failure: StreamError?
     /// The deck's frame up to which something is scheduled.
     var scheduled: AVAudioFramePosition = 0
     /// Where the deck was when it was last asked. A paused player does not say.
@@ -90,6 +121,8 @@ public actor AudioEngine {
   private var isNextScheduled = false
   private var fade: (length: Double, isRunning: Bool)?
   private var isPlaying = false
+  /// How many seconds of sound the active deck needs before it starts, when it has to wait for them.
+  private var waiting: Double?
   private var ticker: Task<Void, Never>?
   private var observer: Task<Void, Never>?
   private var output: AudioOutput?
@@ -190,9 +223,11 @@ public actor AudioEngine {
   public var status: Status {
     guard let current else { return Status() }
     let position = current.offset + Double(frames(on: active) - current.start) / rate * current.speed
-    return Status(
+    var status = Status(
       song: current.song.id, position: min(max(0, position), current.length), length: current.length,
-      isPlaying: isPlaying)
+      isPlaying: isPlaying, isWaiting: isPlaying && waiting != nil)
+    if case .stream(let stream) = current.song.source { status.arrived = stream.portion }
+    return status
   }
 
   // MARK: Decks
@@ -222,6 +257,7 @@ public actor AudioEngine {
     for index in lanes.indices { clear(index) }
     fade = nil
     isNextScheduled = false
+    wait(nil)
   }
 
   private func clear(_ index: Int) {
@@ -237,16 +273,27 @@ public actor AudioEngine {
       throw error
     }
     topUp(active)
+    wait(isReady(active, for: Self.enough) ? nil : Self.enough)
   }
 
   private func append(_ song: Song, at position: Double, to index: Int) throws {
     guard let format = chain.format else { throw Problem.noOutput }
-    let reader = try SongReader(song.file, format: format, gain: song.gain, tempo: tempo)
-    let offset = min(max(0, position), reader.length)
-    if offset > 0 { try reader.seek(to: offset) }
-    lanes[index].reader = reader
+    let feed: any SongFeed, offset: Double
+    switch song.source {
+    case .file(let url):
+      let reader = try SongReader(url, format: format, gain: song.gain, tempo: tempo)
+      offset = min(max(0, position), reader.length)
+      if offset > 0 { try reader.seek(to: offset) }
+      feed = reader
+    case .stream(let stream):
+      offset = min(max(0, position), stream.length)
+      feed = SongDecoder(
+        stream, format: format, gain: song.gain, tempo: tempo, at: offset, chunk: AVAudioFrameCount(Self.chunk * rate))
+    }
+    lanes[index].feed = feed
+    lanes[index].failure = nil
     lanes[index].stretches.append(
-      Stretch(song: song, length: reader.length, start: lanes[index].scheduled, offset: offset, speed: tempo.speed))
+      Stretch(song: song, length: feed.length, start: lanes[index].scheduled, offset: offset, speed: tempo.speed))
   }
 
   /// Starts the deck again with `song` at `position`, and whatever was to follow it still to come.
@@ -255,9 +302,45 @@ public actor AudioEngine {
     stopDecks()
     try place(song, at: position)
     if wasPlaying {
-      try decks[active].player.playAudio()
+      try startDeck()
       schedule()
     }
+  }
+
+  /// Unless it has nothing to play yet: a player that runs without sound counts the time all the same.
+  private func startDeck() throws {
+    if waiting == nil { try decks[active].player.playAudio() }
+  }
+
+  /// True when that many seconds of sound are on the deck, or all there is.
+  private func isReady(_ index: Int, for seconds: Double) -> Bool {
+    lanes[index].feed == nil || Double(lanes[index].scheduled - frames(on: index)) >= seconds * rate
+  }
+
+  private func wait(_ seconds: Double?) {
+    let was = waiting != nil
+    waiting = seconds
+    if was != (seconds != nil) { report.yield(.waiting(seconds != nil)) }
+  }
+
+  /// The stream has not kept up. The deck starts anew where the sound ended, once there is more of it.
+  private func runDry() {
+    guard let now = current else { return }
+    log.info("the stream ran dry")
+    let played = Double(lanes[active].scheduled - now.start) / rate * now.speed
+    if fade != nil {
+      clear(1 - active)
+      fade = nil
+      isNextScheduled = false
+    }
+    decks[active].player.stop()
+    decks[active].fade.outputVolume = 1
+    lanes[active].frame = 0
+    lanes[active].scheduled = 0
+    lanes[active].stretches = [
+      Stretch(song: now.song, length: now.length, start: 0, offset: now.offset + played, speed: now.speed)
+    ]
+    wait(Self.enoughAgain)
   }
 
   /// The next song is on a deck already and should not be.
@@ -278,16 +361,23 @@ public actor AudioEngine {
     let goal = frames(on: index) + AVAudioFramePosition(Self.ahead * rate)
     while lanes[index].scheduled < goal {
       do {
-        if let buffer = try lanes[index].reader?.read(AVAudioFrameCount(Self.chunk * rate)) {
+        switch try lanes[index].feed?.next(AVAudioFrameCount(Self.chunk * rate)) {
+        case .sound(let buffer):
           decks[index].player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
           lanes[index].scheduled += AVAudioFramePosition(buffer.frameLength)
           continue
+        case .waiting: return
+        case .broken(let error):
+          log.error("a stream broke off: \(error, privacy: .public)")
+          lanes[index].failure = error as? StreamError ?? .notStreamable
+        case .over, nil: break
         }
       } catch {
         // A file that breaks off in the middle ends there.
         log.error("a song could not be read to its end: \(error, privacy: .public)")
       }
-      lanes[index].reader = nil
+      lanes[index].feed = nil
+      guard lanes[index].failure == nil else { return }
       // The song is all there. Also when that was so before anybody knew what comes next.
       guard index == active, fade == nil, !isNextScheduled, let next, !overlaps else { return }
       do {
@@ -301,7 +391,7 @@ public actor AudioEngine {
     guard let next else { return }
     log.error("the next song cannot be read")
     self.next = nil
-    report.yield(.failed(next.id))
+    report.yield(.failed(next.id, nil))
   }
 
   // MARK: From one song to the next
@@ -317,14 +407,28 @@ public actor AudioEngine {
     guard let before = lanes[active].stretches.first else { return }
     advanceCrossfade()
     for index in lanes.indices where !lanes[index].stretches.isEmpty { topUp(index) }
+    if let needed = waiting, isReady(active, for: needed) {
+      wait(nil)
+      try? decks[active].player.playAudio()
+    }
 
     // The deck has reached the song that was put right behind the other.
     if let now = current, now.song.id != before.song.id, lanes[active].stretches.count > 1 {
       lanes[active].stretches.removeFirst()
       took(over: now.song)
     }
-    guard lanes[active].reader == nil, !isNextScheduled, frames(on: active) >= lanes[active].scheduled else { return }
+    guard waiting == nil, frames(on: active) >= lanes[active].scheduled else { return }
+    if lanes[active].feed != nil { return runDry() }
+    if let failure = lanes[active].failure, let now = current { return breakOff(now.song, failure) }
+    // An overlap that has not begun by now will not: the next song was not there in time.
+    guard !isNextScheduled || fade?.isRunning == false else { return }
     finish()
+  }
+
+  private func breakOff(_ song: Song, _ failure: StreamError) {
+    next = nil
+    endPlaying()
+    report.yield(.failed(song.id, failure))
   }
 
   private func took(over song: Song) {
@@ -339,16 +443,20 @@ public actor AudioEngine {
       stopDecks()
       do {
         try place(next, at: 0)
-        if isPlaying { try decks[active].player.playAudio() }
+        if isPlaying { try startDeck() }
         took(over: next)
         return
       } catch { dropNext() }
     }
+    endPlaying()
+    report.yield(.ended)
+  }
+
+  private func endPlaying() {
     stopDecks()
     isPlaying = false
     ticker?.cancel()
     if !isOffline { chain.engine.pause() }
-    report.yield(.ended)
   }
 
   private func advanceCrossfade() {
@@ -362,7 +470,7 @@ public actor AudioEngine {
       } catch { dropNext() }
     }
     guard let fade else { return }
-    if !fade.isRunning, remaining <= fade.length, isPlaying {
+    if !fade.isRunning, remaining <= fade.length, isPlaying, isReady(1 - active, for: Self.enough) {
       // From here on the next song is the current one, and this one only fades away.
       self.fade = (max(0.2, remaining), true)
       active = 1 - active
@@ -388,7 +496,7 @@ public actor AudioEngine {
 
   private func resume() throws {
     try startEngineIfNeeded()
-    try decks[active].player.playAudio()
+    try startDeck()
     if fade?.isRunning == true { try decks[1 - active].player.playAudio() }
     isPlaying = true
     schedule()
@@ -407,9 +515,11 @@ public actor AudioEngine {
     guard isPlaying else { return nil }
     step()
     guard isPlaying else { return nil }
+    if waiting != nil { return Self.waitingPace }
     if fade?.isRunning == true { return Self.fadePace }
     // The change to another song, and the start of an overlap, are met when they happen.
-    let moments = [remaining, overlaps ? remaining - crossfade : .infinity].filter { $0 > 0 }
+    let dry = Double(lanes[active].scheduled - frames(on: active)) / rate
+    let moments = [remaining, overlaps ? remaining - crossfade : .infinity, dry].filter { $0 > 0 }
     return max(0.01, min(Self.pace, moments.min() ?? Self.pace))
   }
 

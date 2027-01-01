@@ -69,7 +69,7 @@ private struct TransportButtons: View {
         ZStack {
           // Keeps the button the same size whatever it shows.
           Image(systemName: "pause.fill").hidden()
-          if player.phase == .loading {
+          if player.phase == .loading || (player.isWaiting && player.isPlaying) {
             ProgressView().controlSize(.small)
           } else {
             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace))

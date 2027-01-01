@@ -29,6 +29,10 @@ final class Player {
   /// In seconds.
   private(set) var position = 0.0
   private(set) var length = 0.0
+  /// It is to play, and has to wait for more of the song to come.
+  private(set) var isWaiting = false
+  /// How much of the song is on this Mac, from 0 to 1.
+  private(set) var arrived = 1.0
   /// Counts the seeks. In between, the position is only the passing of time.
   private(set) var jumps = 0
   /// What the person should know about, until it is dismissed or a song plays.
@@ -51,6 +55,9 @@ final class Player {
   @ObservationIgnored private var wantsToPlay = false
   @ObservationIgnored private var isRecorded = false
   @ObservationIgnored private var failures = 0
+  /// Taken up again once after it broke off, and not a second time.
+  @ObservationIgnored private var restarted: Track?
+  @ObservationIgnored private var noticing: Task<Void, Never>?
   @ObservationIgnored private var starting: Task<Void, Never>?
   @ObservationIgnored private var planning: Task<Void, Never>?
   @ObservationIgnored private var clock: Task<Void, Never>?
@@ -265,9 +272,9 @@ final class Player {
     starting = Task {
       await engine.stop()
       do {
-        let file = try await files.file(for: track)
+        let source = try await files.source(of: track)
         guard !Task.isCancelled else { return }
-        let song = AudioEngine.Song(file: file)
+        let song = AudioEngine.Song(source)
         try await engine.load(song, at: position, playing: wantsToPlay)
         guard !Task.isCancelled else { return }
         playing = song.id
@@ -293,20 +300,30 @@ final class Player {
     plan()
   }
 
+  /// A seek in a stream is a wait too short to be worth a sign.
+  private func showWaiting(_ waits: Bool) {
+    noticing?.cancel()
+    guard waits else { return isWaiting = false }
+    noticing = Task {
+      try? await Task.sleep(for: .milliseconds(300))
+      if !Task.isCancelled { isWaiting = true }
+    }
+  }
+
   private func record() {
     guard !isRecorded, let track = queue.current else { return }
     isRecorded = true
     library.change { $0.recordPlay(of: track) }
   }
 
-  private func fail(_ error: any Error) {
+  private func fail(_ error: any Error, staying: Bool = false) {
     let title = queue.current?.title ?? ""
-    let reason = (error as? HelperError)?.text ?? (error as? SongFileError)?.text
+    let reason = (error as? HelperError)?.text ?? (error as? SongFileError)?.text ?? (error as? StreamError)?.text
     problem = reason.map { "\(title): \($0)" } ?? String(localized: "“\(title)” couldn’t be played.")
     playing = nil
     failures += 1
     // Three in a row mean it is not the songs.
-    if wantsToPlay, failures < 3, queue.repeats != .one, let next = queue.nextIndex, next != queue.index {
+    if wantsToPlay, !staying, failures < 3, queue.repeats != .one, let next = queue.nextIndex, next != queue.index {
       queue.select(next)
       let kept = problem
       start(at: 0)
@@ -315,6 +332,7 @@ final class Player {
       wantsToPlay = false
       phase = .paused
       clock?.cancel()
+      savePlace()
     }
   }
 
@@ -349,8 +367,8 @@ final class Player {
         }
       }
       // If it cannot be had it is tried again when its turn comes, and only then reported.
-      guard !Task.isCancelled, let file = try? await files.file(for: track), !Task.isCancelled else { return }
-      let song = AudioEngine.Song(file: file)
+      guard !Task.isCancelled, let source = try? await files.source(of: track), !Task.isCancelled else { return }
+      let song = AudioEngine.Song(source)
       planned = (song.id, track)
       await engine.setNext(song)
     }
@@ -380,8 +398,18 @@ final class Player {
         wantsToPlay = false
         park()
       }
-    case .failed(let id):
+    case .failed(let id, let error):
       if planned?.id == id { planned = nil }
+      guard playing == id else { return }
+      // YouTube has made another file of it meanwhile: the same song, from there on.
+      if error == .changed, restarted != queue.current {
+        restarted = queue.current
+        start(at: position)
+      } else {
+        // Without a connection the next song would not play either, and this one goes on from here later.
+        fail(error ?? .notStreamable, staying: error == .lost)
+      }
+    case .waiting(let waits): showWaiting(waits)
     case .outputLost:
       wantsToPlay = false
       phase = .paused
@@ -416,6 +444,7 @@ final class Player {
     guard let playing, status.song == playing else { return }
     position = status.position
     length = status.length
+    if arrived != status.arrived { arrived = status.arrived }
   }
 
   private func savePlace() {

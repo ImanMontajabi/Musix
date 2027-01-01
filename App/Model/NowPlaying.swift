@@ -17,6 +17,7 @@ final class NowPlaying {
     var phase: Player.Phase
     var length: Double
     var jumps: Int
+    var isWaiting: Bool
   }
 
   init(player: Player, images: URLSession) {
@@ -27,7 +28,11 @@ final class NowPlaying {
   func start() {
     listen()
     watcher = Task { [weak self, player] in
-      let changes = Observations { State(track: player.current, phase: player.phase, length: player.length, jumps: player.jumps) }
+      let changes = Observations {
+        State(
+          track: player.current, phase: player.phase, length: player.length, jumps: player.jumps,
+          isWaiting: player.isWaiting)
+      }
       for await _ in changes { self?.publish() }
     }
   }
@@ -53,7 +58,7 @@ final class NowPlaying {
       MPMediaItemPropertyAlbumTitle: track.album,
       MPMediaItemPropertyPlaybackDuration: player.length,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: player.position,
-      MPNowPlayingInfoPropertyPlaybackRate: player.phase == .playing ? 1.0 : 0.0,
+      MPNowPlayingInfoPropertyPlaybackRate: player.phase == .playing && !player.isWaiting ? 1.0 : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
     ]

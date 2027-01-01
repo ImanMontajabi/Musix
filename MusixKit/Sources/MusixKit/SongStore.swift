@@ -1,12 +1,16 @@
 import Foundation
 
-/// YouTube songs as files: the ones played last stay in the cache, so that going back to one needs no network.
+/// YouTube songs: played while they come down, and the ones played last stay in the cache as files, so that going back
+/// to one needs no network.
 public actor SongStore {
-  /// About five hours at the quality YouTube gives.
+  /// For a song that cannot be streamed. About five hours at the quality YouTube gives.
   static let mostPerSong = 300 << 20
 
-  private struct Download {
-    let task: Task<URL, any Error>
+  public typealias Source = AudioEngine.Song.Source
+
+  /// A song on its way to being playable.
+  private struct Opening {
+    let task: Task<Source, any Error>
     /// The player and the one fetching ahead can want the same song.
     var waiting: Set<UUID> = []
   }
@@ -14,23 +18,37 @@ public actor SongStore {
   private let folder: URL
   private let mostSongs: Int
   private let mostBytes: Int
+  private let session: URLSession
+  private let address: @Sendable (String, Int) async throws -> StreamAddress
   private let fetch: @Sendable (String, URL) async throws -> URL
-  private var downloads: [String: Download] = [:]
+  private var openings: [String: Opening] = [:]
+  /// The ones that play or are about to. Who plays them keeps them, not this.
+  private var streams: [String: Weak] = [:]
   private var isTidied = false
 
-  public init(profile: Profile, catalogue: Catalogue) {
-    self.init(folder: profile.cache.appending(path: "youtube", directoryHint: .isDirectory)) {
-      try await catalogue.download($0, into: $1)
-    }
+  private struct Weak { weak var stream: SongStream? }
+
+  public init(profile: Profile, catalogue: Catalogue, network: NetworkSettings = .system) {
+    let configuration = network.sessionConfiguration()
+    // The songs are the cache.
+    configuration.urlCache = nil
+    self.init(
+      folder: profile.cache.appending(path: "youtube", directoryHint: .isDirectory),
+      session: URLSession(configuration: configuration),
+      address: { try await catalogue.address(of: $0, refusals: $1) },
+      fetch: { try await catalogue.download($0, into: $1) })
   }
 
   init(
-    folder: URL, mostSongs: Int = 40, mostBytes: Int = 1 << 30,
+    folder: URL, mostSongs: Int = 40, mostBytes: Int = 1 << 30, session: URLSession = .shared,
+    address: @escaping @Sendable (String, Int) async throws -> StreamAddress = { _, _ in throw StreamError.notStreamable },
     fetch: @escaping @Sendable (String, URL) async throws -> URL
   ) {
     self.folder = folder
     self.mostSongs = mostSongs
     self.mostBytes = mostBytes
+    self.session = session
+    self.address = address
     self.fetch = fetch
   }
 
@@ -40,51 +58,77 @@ public actor SongStore {
     return FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) ? file : nil
   }
 
-  /// The song as a file, fetched if need be. A download nobody waits for any more is stopped.
-  public func song(_ video: String) async throws -> URL {
+  /// The song, ready to be played: as a file if it is there, and otherwise as a stream that has begun. What nobody
+  /// waits for any more is stopped.
+  public func song(_ video: String) async throws -> Source {
     tidy()
     if let file = cached(video) {
       touch(file)
-      return file
+      return .file(file)
     }
-    let download = downloads[video] ?? start(video), waiter = UUID()
-    downloads[video] = download
-    downloads[video]?.waiting.insert(waiter)
-    defer { leave(video, download.task, waiter) }
+    if let stream = streams[video]?.stream, stream.error == nil { return .stream(stream) }
+    let opening = openings[video] ?? open(video), waiter = UUID()
+    openings[video] = opening
+    openings[video]?.waiting.insert(waiter)
+    defer { leave(video, opening.task, waiter) }
     return try await withTaskCancellationHandler {
-      let file = try await download.task.value
+      let source = try await opening.task.value
       try Task.checkCancellation()
-      return file
+      return source
     } onCancel: {
-      Task { await self.leave(video, download.task, waiter) }
+      Task { await self.leave(video, opening.task, waiter) }
     }
   }
 
-  private func start(_ video: String) -> Download {
-    Download(
+  private func open(_ video: String) -> Opening {
+    Opening(
       task: Task {
-        // A folder to itself: the helper empties the one it is given.
-        let partial = self.partial.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: partial) }
-        let fetched = try await fetch(video, partial)
-        try Task.checkCancellation()
-        let file = file(of: video)
-        _ = try FileManager.default.replaceItemAt(file, withItemAt: fetched)
-        touch(file)
-        trim(keeping: file)
-        return file
+        do { return .stream(try await stream(video)) } catch StreamError.notStreamable {
+          return .file(try await whole(video))
+        }
       })
   }
 
-  /// The last one to leave stops the download, if it is not done. It is forgotten at once, so that whoever comes back
-  /// for the song starts another rather than waiting for one that was stopped.
-  private func leave(_ video: String, _ task: Task<URL, any Error>, _ waiter: UUID) {
-    guard downloads[video]?.task == task, downloads[video]?.waiting.remove(waiter) != nil,
-      downloads[video]?.waiting.isEmpty == true
+  private func stream(_ video: String) async throws -> SongStream {
+    let address = address
+    let stream = try await SongStream.open(
+      in: partial.appending(path: UUID().uuidString, directoryHint: .isDirectory), session: session,
+      address: { try await address(video, $0) },
+      whenWhole: { [weak self] in await self?.keep($0, as: video) })
+    streams = streams.filter { $0.value.stream != nil }
+    streams[video] = Weak(stream: stream)
+    return stream
+  }
+
+  /// For what cannot be streamed.
+  private func whole(_ video: String) async throws -> URL {
+    // A folder to itself: the helper empties the one it is given.
+    let partial = partial.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: partial) }
+    let fetched = try await fetch(video, partial)
+    try Task.checkCancellation()
+    return keep(fetched, as: video) ?? fetched
+  }
+
+  @discardableResult
+  private func keep(_ fetched: URL, as video: String) -> URL? {
+    let file = file(of: video)
+    // One that is still read stays readable: it is the same file under another name.
+    guard (try? FileManager.default.replaceItemAt(file, withItemAt: fetched)) != nil else { return nil }
+    touch(file)
+    trim(keeping: file)
+    return file
+  }
+
+  /// The last one to leave stops it, if it is not done. It is forgotten at once, so that whoever comes back for the
+  /// song starts another rather than waiting for one that was stopped.
+  private func leave(_ video: String, _ task: Task<Source, any Error>, _ waiter: UUID) {
+    guard openings[video]?.task == task, openings[video]?.waiting.remove(waiter) != nil,
+      openings[video]?.waiting.isEmpty == true
     else { return }
     task.cancel()
-    downloads[video] = nil
+    openings[video] = nil
   }
 
   // MARK: Files
@@ -106,7 +150,7 @@ public actor SongStore {
   private func tidy() {
     guard !isTidied else { return }
     isTidied = true
-    if downloads.isEmpty { try? FileManager.default.removeItem(at: partial) }
+    if openings.isEmpty { try? FileManager.default.removeItem(at: partial) }
   }
 
   private func trim(keeping newest: URL) {

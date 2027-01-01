@@ -253,7 +253,7 @@ struct AudioEngineTests {
     try await engine.load(try sounds.song([a, a]))
     await engine.setNext(broken)
     #expect(difference(try await engine.render(a.count + 4800)[0], a) < exact)
-    #expect(await eventually { events() == [.failed(broken.id), .ended] })
+    #expect(await eventually { events() == [.failed(broken.id, nil), .ended] })
   }
 
   @Test func aFileThatIsNotSoundIsAnError() async throws {

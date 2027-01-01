@@ -49,7 +49,7 @@ struct SongStoreTests {
     let setup = Setup(), store = setup.store()
     #expect(store.cached("a") == nil)
     let file = try await store.song("a")
-    #expect(store.cached("a") == file && FileManager.default.fileExists(atPath: file.path))
+    #expect(store.cached("a").map { .file($0) } == file)
     _ = try await store.song("a")
     _ = try await setup.store().song("a")
     #expect(await setup.source.asked == ["a"])
@@ -139,5 +139,53 @@ struct ShelvesTests {
     #expect(shelves.albums[0].tracks.map(\.title) == ["a", "b"])
     #expect(shelves.artists.map(\.name) == ["Four", "One", "Three", "Two"])
     #expect(shelves.artists[1].tracks.count == 2)
+  }
+}
+
+/// The same store with a server behind it.
+struct StreamStoreTests {
+  private let setup = Setup()
+
+  private func store(_ server: SongServer) -> SongStore {
+    SongStore(
+      folder: setup.folder, session: URLSession(configuration: .ephemeral), address: { _, _ in server.address() },
+      fetch: { [source = setup.source] in try await source.fetch($0, into: $1) })
+  }
+
+  @Test func aStreamIsSharedAndKeptOnceItIsWhole() async throws {
+    let server = try await SongServer(Fixture.data("fragments.m4a")) { $0.heldFrom = 40_000 }
+    let store = store(server)
+    async let one = store.song("a")
+    async let two = store.song("a")
+    let (first, second) = (try await one, try await two)
+    guard case .stream = first else { return #expect(Bool(false), "\(first)") }
+    #expect(first == second)
+    #expect(try await store.song("a") == first, "also by one who comes later")
+    #expect(store.cached("a") == nil)
+    server.change { $0.heldFrom = .max }
+    #expect(await setup.until { store.cached("a") != nil })
+    let file = try #require(store.cached("a"))
+    #expect(try Data(contentsOf: file) == Fixture.data("fragments.m4a"))
+    #expect(try await store.song("a") == .file(file))
+    #expect(await setup.source.asked.isEmpty)
+  }
+
+  @Test func aStreamNobodyPlaysAnyMoreLeavesNothingBehind() async throws {
+    let server = try await SongServer(Fixture.data("fragments.m4a")) { $0.heldFrom = 40_000 }
+    let store = store(server)
+    _ = try await store.song("a")
+    let partial = setup.folder.appending(path: "partial").path
+    #expect(await setup.until { (try? FileManager.default.contentsOfDirectory(atPath: partial).isEmpty) ?? false })
+    #expect(store.cached("a") == nil)
+  }
+
+  @Test func whatCannotBeStreamedIsFetchedWhole() async throws {
+    let server = try await SongServer(Fixture.data("fragments.m4a")) {
+      $0.knowsRanges = false
+      $0.tellsSize = false
+    }
+    let store = store(server), song = try await store.song("a")
+    #expect(song == .file(try #require(store.cached("a"))))
+    #expect(await setup.source.asked == ["a"])
   }
 }

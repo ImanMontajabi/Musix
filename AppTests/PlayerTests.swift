@@ -17,7 +17,7 @@ actor SilentEngine: SoundEngine {
   init() { (events, report) = AsyncStream.makeStream() }
 
   func load(_ song: AudioEngine.Song, at position: Double, playing: Bool) {
-    loaded.append(song.file.lastPathComponent)
+    loaded.append(song.name)
     next = nil
     status = .init(song: song.id, position: position, length: 200, isPlaying: playing)
   }
@@ -45,18 +45,34 @@ actor SilentEngine: SoundEngine {
       report.yield(.ended)
     }
   }
+  /// The song that plays cannot go on.
+  func breakOff(_ error: StreamError) {
+    guard let song = status.song else { return }
+    status = .init()
+    report.yield(.failed(song, error))
+  }
+  func wait(_ waits: Bool) {
+    status.isWaiting = waits
+    report.yield(.waiting(waits))
+  }
   func lose() {
     status.isPlaying = false
     report.yield(.outputLost)
   }
 }
 
+extension AudioEngine.Song {
+  fileprivate nonisolated var name: String {
+    if case .file(let url) = source { url.lastPathComponent } else { "" }
+  }
+}
+
 nonisolated private struct TestFiles: SongFiles {
   var missing: Set<String> = []
   func isAtHand(_ track: Track) -> Bool { true }
-  func file(for track: Track) async throws -> URL {
+  func source(of track: Track) async throws -> AudioEngine.Song.Source {
     if missing.contains(track.title) { throw SongFileError.missing }
-    return URL(filePath: "/music/\(track.title)")
+    return .file(URL(filePath: "/music/\(track.title)"))
   }
 }
 
@@ -91,7 +107,7 @@ final class PlayerSetup {
     await eventually { self.player.phase == .playing && self.player.current?.title == title }
   }
   func follows(_ title: String) async -> Bool {
-    await eventually { await self.engine.next?.file.lastPathComponent == title }
+    await eventually { await self.engine.next?.name == title }
   }
 }
 
@@ -198,5 +214,50 @@ struct PlayerTests {
     again.play()
     #expect(await setup.eventually { await engine.status.isPlaying })
     #expect(await engine.status.position == 72)
+  }
+
+  @Test func aLostConnectionKeepsThePlaceInsteadOfSkipping() async {
+    let setup = await PlayerSetup(), player = setup.player
+    player.play(setup.tracks("ab"))
+    #expect(await setup.plays("a"))
+    await setup.engine.go(to: 90)
+    #expect(await setup.eventually { player.position == 90 })
+    await setup.engine.breakOff(.lost)
+    #expect(await setup.eventually { player.phase == .paused })
+    #expect(player.current?.title == "a" && player.position == 90 && player.problem != nil)
+    player.toggle()
+    #expect(await setup.plays("a"))
+    #expect(await setup.engine.loaded == ["a", "a"])
+    #expect(await setup.engine.status.position == 90)
+    #expect(player.problem == nil)
+  }
+
+  @Test func aRecordingThatChangedIsTakenUpAgainOnce() async {
+    let setup = await PlayerSetup(), player = setup.player
+    player.play(setup.tracks("ab"))
+    #expect(await setup.plays("a"))
+    await setup.engine.go(to: 90)
+    #expect(await setup.eventually { player.position == 90 })
+    await setup.engine.breakOff(.changed)
+    #expect(await setup.eventually { await setup.engine.loaded.count == 2 })
+    #expect(await setup.plays("a"))
+    #expect(await setup.engine.status.position == 90)
+    await setup.engine.breakOff(.changed)
+    #expect(await setup.plays("b"), "a second time it goes on to the next")
+  }
+
+  @Test func waitingIsShownOnlyWhenItLasts() async throws {
+    let setup = await PlayerSetup(), player = setup.player
+    player.play(setup.tracks("a"))
+    #expect(await setup.plays("a"))
+    await setup.engine.wait(true)
+    await setup.engine.wait(false)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(!player.isWaiting)
+    await setup.engine.wait(true)
+    #expect(await setup.eventually { player.isWaiting })
+    #expect(player.isPlaying, "the button still pauses")
+    await setup.engine.wait(false)
+    #expect(await setup.eventually { !player.isWaiting })
   }
 }

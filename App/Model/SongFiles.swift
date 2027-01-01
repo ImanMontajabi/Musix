@@ -13,12 +13,12 @@ enum SongFileError: Error, Equatable {
   }
 }
 
-/// Where the sound of a song is, as a file the engine can read.
+/// Where the sound of a song is, as the engine takes it.
 nonisolated protocol SongFiles: Sendable {
-  /// True when `file` answers at once.
+  /// True when `source` answers at once.
   func isAtHand(_ track: Track) -> Bool
-  /// Fetches it first if need be.
-  func file(for track: Track) async throws -> URL
+  /// Returns once the song can be played, which for one from the internet is long before all of it is there.
+  func source(of track: Track) async throws -> AudioEngine.Song.Source
 }
 
 /// The songs of this Musix: the user's own files, and YouTube's by way of the cache.
@@ -33,11 +33,11 @@ nonisolated struct AllSongFiles: SongFiles {
     }
   }
 
-  func file(for track: Track) async throws -> URL {
+  func source(of track: Track) async throws -> AudioEngine.Song.Source {
     switch track.origin {
     case .file(let path, _):
       guard FileManager.default.fileExists(atPath: path) else { throw SongFileError.missing }
-      return URL(filePath: path)
+      return .file(URL(filePath: path))
     case .youtube(let video): return try await store.song(video)
     case .telegram, .server: throw SongFileError.unsupportedSource
     }
