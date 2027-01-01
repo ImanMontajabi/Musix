@@ -1,0 +1,1 @@
+On its first start Musix takes over a copy of your 0.19 library: songs, playlists, favourites, history, listening statistics, followed artists and songs kept offline. Musix 0.19 keeps its own, unchanged, and you sign in to Telegram and ListenBrainz again.

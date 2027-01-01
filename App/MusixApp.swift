@@ -55,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if model.launch.isSmokeTest {
         await SmokeTest(model: model).run()
       } else {
+        async let library: Void = model.library.open()
         await model.helpers.prepare(updatingResolver: true)
+        await library
       }
     }
   }

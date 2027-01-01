@@ -90,6 +90,15 @@ jobs:
         with:
           dmg: "true"
 
+      # Saves about four minutes. Only here: nightlies and releases make theirs from nothing every time, and
+      # scripts/fetch-payload.sh checks whatever it finds.
+      - name: Cached Python runtime and ffmpeg
+        if: hashFiles('project.yml') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/payload
+          key: payload-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-payload.sh', 'scripts/build-ffmpeg.sh', 'helper/requirements.txt', 'project.yml', '.github/actions/setup-macos/action.yml') }}
+
       - name: Build Musix.app
         if: hashFiles('project.yml') != ''
         run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
