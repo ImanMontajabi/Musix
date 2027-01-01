@@ -8,7 +8,7 @@
 ytmusicapi==1.12.3
 yt-dlp[default]==2026.8.19
 brotli==1.2.0
-certifi==2026.7.22
+certifi==2026.10.18
 charset-normalizer==3.5.1
 idna==3.20
 mutagen==1.48.1
