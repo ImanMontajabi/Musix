@@ -81,6 +81,19 @@ struct HelperBridgeTests {
     #expect(try await bridge.ask(Echo(), as: Said.self).said == "http://proxy.example:3128|127.0.0.1,localhost,::1")
   }
 
+  @Test(.timeLimit(.minutes(1))) func aHelperThatStaysUpIsEndedWhenTheNetworkChanges() async throws {
+    let fake = try FakePayload(python: #"echo "${1##*/} $EXTRA"; while read -r line; do echo "$line"; done"#)
+    let bridge = fake.bridge()
+    try await bridge.converse(with: "telegram.py", environment: ["EXTRA": "x"]) { child in
+      var lines = child.lines.makeAsyncIterator()
+      #expect(await lines.next() == Data("telegram.py x".utf8))
+      child.send(Data("still here".utf8))
+      #expect(await lines.next() == Data("still here".utf8))
+      await bridge.use(NetworkSettings(proxy: .init(kind: .http, host: "proxy.example", port: 3128)))
+      #expect(await lines.next() == nil)
+    }
+  }
+
   @Test func theEnvironmentInheritsNothing() async throws {
     setenv("MUSIX_TEST_LEAK", "leaked", 1)
     let fake = try FakePayload(python: #"printf '{"ok":true,"said":"%s|%s|%s"}' "$MUSIX_TEST_LEAK" "$PATH" "$MUSIX_VERSION""#)
