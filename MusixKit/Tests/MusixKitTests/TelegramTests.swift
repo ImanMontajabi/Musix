@@ -8,7 +8,7 @@ import Testing
   var isOpen = true
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct TelegramTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct TelegramTests {
   private func make(_ setup: TelegramSetup, _ shelf: FakeShelf, mode: String = "") async -> Telegram {
     let telegram = Telegram(
       link: setup.link(mode: mode), profile: setup.profile,

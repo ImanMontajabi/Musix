@@ -56,7 +56,7 @@ private func song(_ message: Int) -> Track {
   return track
 }
 
-@Suite(.timeLimit(.minutes(2))) struct TelegramSongsTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct TelegramSongsTests {
   private func fetches(_ setup: TelegramSetup) -> [String] {
     ((try? String(contentsOf: setup.folder.appending(path: "fetches.log"), encoding: .utf8)) ?? "")
       .split(separator: "\n").map(String.init)

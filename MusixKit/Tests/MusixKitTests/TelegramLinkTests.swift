@@ -66,7 +66,9 @@ extension TelegramLink {
   }
 }
 
-@Suite(.timeLimit(.minutes(2))) struct TelegramLinkTests {
+/// This suite and the other two that start helpers run one test at a time: forty Pythons at once take a small machine away
+/// from the tests that measure time.
+@Suite(.serialized, .timeLimit(.minutes(2))) struct TelegramLinkTests {
   private let ada = TelegramLink.State.ready(.init(id: "4242", name: "Ada Lovelace", username: "ada"))
 
   @Test func aBuildWithoutCredentialsStartsNothing() async throws {
