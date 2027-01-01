@@ -69,6 +69,22 @@ public struct Library: Codable, Sendable, Equatable {
   public init() {}
 }
 
+extension Library {
+  /// Notes that `track` is playing: in the history, among the plays, and as its last time.
+  public mutating func recordPlay(of track: Track, at date: Date = .now) {
+    lastPlayed[track.id] = date
+    plays.append(
+      Play(
+        id: track.id, title: track.title, artist: track.artist, album: track.album.isEmpty ? nil : track.album,
+        length: track.length, at: date))
+    // Roughly a decade of ordinary listening, then the oldest fall away.
+    if plays.count > 20_000 { plays.removeFirst(plays.count - 20_000) }
+    history.removeAll { $0.id == track.id }
+    history.insert(track, at: 0)
+    if history.count > 200 { history.removeLast(history.count - 200) }
+  }
+}
+
 /// Reads and writes `library.json`.
 public struct LibraryFile: Sendable {
   public enum Problem: Error, Equatable {

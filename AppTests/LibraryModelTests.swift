@@ -20,7 +20,8 @@ struct LibraryModelTests {
     let first = LibraryModel(profile: profile, importSource: old)
     await first.open()
     #expect(first.state == .open && first.imported?.songs == 1)
-    try await first.change { $0.songs[0].title = "Mine" }
+    first.change { $0.songs[0].title = "Mine" }
+    await first.flush()
 
     let second = LibraryModel(profile: profile, importSource: old)
     await second.open()
@@ -40,7 +41,8 @@ struct LibraryModelTests {
       Issue.record("\(model.state)")
       return
     }
-    try await model.change { $0.folders = ["/x"] }
+    model.change { $0.folders = ["/x"] }
+    await model.flush()
     #expect(try String(contentsOf: file, encoding: .utf8) == "precious")
   }
 }
