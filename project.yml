@@ -77,6 +77,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.imanmontajabi.MusixUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Musix
+        # XCTestCase's own members are not on the main actor, so the class cannot be either; its tests are.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 
 schemes:
   Musix:
