@@ -664,14 +664,12 @@ private slots:
     b->stop();
   }
 
-  // A known issue, kept visible rather than hidden. Qt's darwin backend (6.11,
-  // and still in 6.12 and dev) builds a seek from the item's current time and
-  // keeps its timescale; until the playback clock has run that timescale is a
-  // second, so a seek on a song that has not yet played lands on the whole
-  // second at or before the target. Musix does not work around it yet. If Qt
-  // fixes it this reports an unexpected pass, which fails, as a reminder to
-  // drop the note. Reported as https://qt-project.atlassian.net/browse/COIN-1332;
-  // docs/known-issues.md tracks it.
+  // A known issue in the Qt that Musix ships, kept visible rather than hidden.
+  // Before 6.12.1, Qt's darwin backend built a seek from the item's current
+  // time and kept its timescale; until the playback clock has run that
+  // timescale is a second, so a seek on a song that has not yet played lands on
+  // the whole second at or before the target. Qt fixed it in 9d688739c; from
+  // 6.12.1 on the seek has to be exact. COIN-1332, docs/known-issues.md.
   void aSeekBeforePlaybackLandsOnTheWholeSecond() {
     auto b = playingAlone("Tone two");
     QVERIFY(b);
@@ -684,7 +682,8 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(b->m_media().isSeekable() && b->m_media().duration() > 5000, 5000);
     b->seek(4200);
     QTest::qWait(1000);
-    QEXPECT_FAIL("", "Qt's darwin backend rounds a seek before playback to the whole second (COIN-1332)", Continue);
+    if (QVersionNumber::fromString(qVersion()) < QVersionNumber(6, 12, 1))
+      QEXPECT_FAIL("", "Qt's darwin backend rounds a seek before playback to the whole second (COIN-1332)", Continue);
     QVERIFY2(qAbs(b->m_media().position() - 4200) <= 30, qPrintable(QString("the player is at %1").arg(b->m_media().position())));
     QVERIFY(b->m_media().position() >= 4000 && b->m_media().position() <= 4200);
     b->stop();

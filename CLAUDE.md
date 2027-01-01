@@ -147,7 +147,8 @@ with a tag that did not match the build. The steps, in order:
    the tree is clean: `package-dmg.sh` prints the commit it built from.
    Then run `./scripts/release-checks.sh` on that commit. It runs ctest, the
    Python tests and every UI and live suite (headless, each on its own
-   profile), and any failing suite stops the release. 0.14.1 and 0.15.0
+   profile) against the Qt the DMG ships, not Homebrew's, and any failing
+   suite stops the release. 0.14.1 and 0.15.0
    shipped with UI suites failing because nothing in the release ran them.
    Do not loosen a check to get it through: a check that fails because the
    app changed on purpose is updated only with the commit that changed it
