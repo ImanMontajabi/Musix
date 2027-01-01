@@ -16,8 +16,8 @@ constexpr qint64 Day = 24 * 60 * 60;
 constexpr qint64 MostBytes = 4 * 1024 * 1024;
 } // namespace
 
-UpdateChecker::UpdateChecker(const QString &current, QObject *parent)
-    : QObject(parent), m_current(QVersionNumber::fromString(current).normalized()), m_currentName(current),
+UpdateChecker::UpdateChecker(const QString &current, QObject *parent, const QVersionNumber &system)
+    : QObject(parent), m_current(QVersionNumber::fromString(current).normalized()), m_currentName(current), m_system(system),
       m_endpoint(QStringLiteral("https://api.github.com/repos/%1/releases?per_page=30").arg(Repository)) {
   m_daily.setInterval(60 * 60 * 1000);
   connect(&m_daily, &QTimer::timeout, this, &UpdateChecker::maybeCheck);
@@ -67,9 +67,22 @@ QVersionNumber UpdateChecker::parseTag(const QString &tag) {
   return match.hasMatch() ? QVersionNumber::fromString(match.captured(1)).normalized() : QVersionNumber();
 }
 
-UpdateChecker::Release UpdateChecker::newest(const QJsonArray &releases) {
+QVersionNumber UpdateChecker::neededMacOS(const QJsonObject &release, const QVersionNumber &version) {
+  // A line of its own in the notes, which release.yml writes from the app's
+  // Info.plist. Prose that merely mentions a macOS version does not count.
+  static const QRegularExpression line(QStringLiteral("^Requires macOS (\\d{1,3}(?:\\.\\d{1,3}){0,2}) or later\\.?\\s*$"),
+                                       QRegularExpression::MultilineOption);
+  const auto match = line.match(release.value("body").toString());
+  if (match.hasMatch())
+    return QVersionNumber::fromString(match.captured(1)).normalized();
+  // From 1.0 on Musix is the Swift app, for macOS 27 only. Notes that lost
+  // the line must not offer it to a Mac that cannot open it.
+  return version >= QVersionNumber(1) ? QVersionNumber(27) : QVersionNumber();
+}
+
+UpdateChecker::Release UpdateChecker::newest(const QJsonArray &releases, const QVersionNumber &system, Release *tooNew) {
   static const QRegularExpression dmg(QStringLiteral("^Musix-[^/]+-arm64\\.dmg$"));
-  Release best;
+  Release best, beyond;
   for (const auto &value : releases) {
     const auto release = value.toObject();
     if (release.value("draft").toBool(true) || release.value("prerelease").toBool(true))
@@ -81,9 +94,15 @@ UpdateChecker::Release UpdateChecker::newest(const QJsonArray &releases) {
     bool installable = false;
     for (const auto &asset : release.value("assets").toArray())
       installable = installable || dmg.match(asset.toObject().value("name").toString()).hasMatch();
-    if (installable && (!best.valid() || version > best.version))
-      best = {version, tag};
+    if (!installable)
+      continue;
+    const Release found{version, tag, neededMacOS(release, version)};
+    auto &slot = found.runsOn(system) ? best : beyond;
+    if (!slot.valid() || version > slot.version)
+      slot = found;
   }
+  if (tooNew)
+    *tooNew = beyond.valid() && (!best.valid() || beyond.version > best.version) ? beyond : Release();
   return best;
 }
 
@@ -135,13 +154,20 @@ void UpdateChecker::finished(QNetworkReply *reply, bool manual) {
   const auto document = QJsonDocument::fromJson(body, &error);
   if (error.error != QJsonParseError::NoError || !document.isArray())
     return conclude(Outcome::Failed, "GitHub’s answer could not be read. Try again later.", manual);
-  const auto best = newest(document.array());
+  const auto best = newest(document.array(), m_system, &m_tooNew);
   if (best.valid() && best.version > m_current) {
     m_available = best;
+    m_tooNew = {};
     return conclude(Outcome::Newer, {}, manual);
   }
   m_available = {};
   conclude(Outcome::Current, {}, manual);
+}
+
+QString UpdateChecker::heldBack() const {
+  if (!m_tooNew.valid() || m_tooNew.version <= m_current)
+    return {};
+  return QStringLiteral("Musix %1 needs macOS %2 or later.").arg(m_tooNew.name(), m_tooNew.needs.toString());
 }
 
 bool UpdateChecker::suppressed(const Release &release) const {
@@ -162,7 +188,8 @@ void UpdateChecker::conclude(Outcome outcome, const QString &message, bool manua
       emit available(availableVersion(), currentVersion(), manual);
     return;
   case Outcome::Current:
-    m_status = QStringLiteral("You’re up to date. Checked at %1.").arg(at);
+    m_status = heldBack().isEmpty() ? QStringLiteral("You’re up to date. Checked at %1.").arg(at)
+                                    : QStringLiteral("You’re up to date for this macOS. %1 Checked at %2.").arg(heldBack(), at);
     emit stateChanged();
     if (manual)
       emit upToDate();

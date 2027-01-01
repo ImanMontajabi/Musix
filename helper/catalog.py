@@ -556,8 +556,9 @@ def run(req):
             from pathlib import Path
             directory=Path(req['directory']).resolve(strict=True)
             # This path is a C++-created private temporary directory, never a library download.
-            for child in directory.iterdir():
-                if child.is_file(): child.unlink()
+            def empty():
+                for child in directory.iterdir():
+                    if child.is_file(): child.unlink()
             def bound_size(progress):
                 if progress.get('downloaded_bytes',0)>32*1024*1024:
                     raise RuntimeError('This track is too large for temporary buffering')
@@ -570,9 +571,24 @@ def run(req):
             opts['fixup'] = 'never'
             if _FFMPEG_DIR:
                 opts['ffmpeg_location'] = _FFMPEG_DIR
-            with yt_dlp.YoutubeDL(opts) as dl:
-                info=dl.extract_info('https://music.youtube.com/watch?v='+vid,download=True)
-                path=Path(dl.prepare_filename(info))
+            # At times YouTube answers a download with a 403 at random, in spells,
+            # and yt-dlp leaves trying again to its caller (yt-dlp#18323): its
+            # own retries reuse the refused address. So ask for a fresh one,
+            # first as another of YouTube's own apps, which a spell may spare. A
+            # yt-dlp without that client uses its usual one.
+            for turn,client in enumerate((None,'ios_producer',None)):
+                empty()
+                opts['extractor_args']={'youtube':{'player_client':[client]}} if client else {}
+                try:
+                    with yt_dlp.YoutubeDL(opts) as dl:
+                        info=dl.extract_info('https://music.youtube.com/watch?v='+vid,download=True)
+                        path=Path(dl.prepare_filename(info))
+                    break
+                except Exception as exc:
+                    # Only a refusal is worth asking about again. The other
+                    # client may fail in its own way, which says nothing about
+                    # the song.
+                    if turn==2 or (turn==0 and 'unable to download video data: HTTP Error 403' not in str(exc)): raise
             if not path.is_file():
                 if (info.get('filesize') or info.get('filesize_approx') or 0)>32*1024*1024:
                     return {'url':info['url'],'headers':info.get('http_headers',{}),'seconds':info.get('duration',0)}

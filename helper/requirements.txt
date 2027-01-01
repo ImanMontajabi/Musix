@@ -6,9 +6,9 @@
 # is pinned in scripts/package-dmg.sh.) The running app upgrades yt-dlp and
 # ytmusicapi on its own, by name, so these pins are what ships, not a ceiling.
 ytmusicapi==1.12.3
-yt-dlp[default]==2026.8.19
-brotli==1.2.0
-certifi==2026.7.22
+yt-dlp[default]==2026.12.12
+brotli==1.2.1
+certifi==2026.11.20
 charset-normalizer==3.5.1
 idna==3.20
 mutagen==1.48.1
@@ -16,11 +16,11 @@ pycryptodomex==3.23.0
 requests==2.34.2
 urllib3==2.8.0
 websockets==17.1
-yt-dlp-ejs==0.8.0
+yt-dlp-ejs==0.9.0
 # Telegram sign-in and audio (helper/telegram.py). cryptg is Telethon's fast
 # AES; without it downloads fall back to pure-Python pyaes and crawl.
 telethon==1.45.0
 cryptg==0.6.0
 pyaes==1.6.1
-pyasn1==0.6.4
+pyasn1==0.6.5
 rsa==4.9.1

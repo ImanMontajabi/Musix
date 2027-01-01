@@ -3489,7 +3489,8 @@ void runMaterialSizingTests(Backend *b, QQuickWindow *w) {
             "and the destinations with it");
     c.shot("07-navigation-drawer");
     QTest::keyClick(w, Qt::Key_Escape);
-    QTest::qWait(400);
+    // It slides away in 350 ms, and a busy Mac takes longer to get through them.
+    QTest::qWaitFor([&] { return drawer && !drawer->property("visible").toBool(); }, 2000);
     c.check(drawer && !drawer->property("visible").toBool(), "and Escape puts it away");
   }
 
@@ -5202,8 +5203,9 @@ void runMaterialScaleTests(Backend *b, QQuickWindow *w) {
     sample->setX(540); sample->setY(300); sample->setZ(95);
     sample->setProperty("text", QString("Shuffle"));
     sample->setProperty("elevated", true);
-    QTest::qWait(200);
     auto container = sample->property("background").value<QQuickItem *>();
+    // The colour fades in over 150 ms, and a busy Mac takes longer over it.
+    QTest::qWaitFor([&] { return container && container->property("color").value<QColor>() == c.themeColor("surfaceLow"); }, 2000);
     c.check(container && container->property("color").value<QColor>() == c.themeColor("surfaceLow"),
             "an elevated button sits on the low surface container");
     auto lift = container ? anyItem(container, "elevation") : nullptr;

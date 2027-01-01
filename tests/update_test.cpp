@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -82,12 +83,12 @@ private slots:
                               release("v0.14.10", false), release("v0.14.9"), release("V0.13.0"),
                               QJsonObject{{"tag_name", "nightly"}, {"draft", false}, {"prerelease", false}},
                               QJsonObject{{"draft", false}}};
-    const auto best = UpdateChecker::newest(releases);
+    const auto best = UpdateChecker::newest(releases, QVersionNumber(27));
     QCOMPARE(best.tag, QString("v0.14.9"));
     QCOMPARE(best.name(), QString("0.14.9"));
-    QVERIFY(!UpdateChecker::newest({}).valid());
+    QVERIFY(!UpdateChecker::newest({}, QVersionNumber(27)).valid());
     // A release missing the draft or prerelease flags is not assumed published.
-    QVERIFY(!UpdateChecker::newest({QJsonObject{{"tag_name", "v9.0.0"}, {"assets", QJsonArray{QJsonObject{{"name", "Musix-9.0.0-arm64.dmg"}}}}}}).valid());
+    QVERIFY(!UpdateChecker::newest({QJsonObject{{"tag_name", "v9.0.0"}, {"assets", QJsonArray{QJsonObject{{"name", "Musix-9.0.0-arm64.dmg"}}}}}}, QVersionNumber(27)).valid());
   }
   void pagesAreOnlyEverThisRepository() {
     QCOMPARE(UpdateChecker::releasePage("v0.14.0"), QUrl("https://github.com/ImanMontajabi/Musix/releases/tag/v0.14.0"));
@@ -165,6 +166,72 @@ private slots:
     checker.setAutomatic(false);
     QVERIFY(!checker.automatic() && !QSettings().value("updates/automatic", true).toBool());
   }
+  void neededMacOSComesFromItsOwnLine() {
+    const auto needs = [](const char *tag, const QString &body) {
+      auto r = release(tag);
+      r["body"] = body;
+      return UpdateChecker::neededMacOS(r, UpdateChecker::parseTag(tag));
+    };
+    QCOMPARE(needs("v1.2.0", "Notes\n\nRequires macOS 28.1 or later.\n\nMore"), QVersionNumber(28, 1));
+    QCOMPARE(needs("v1.2.0", "Notes\r\nRequires macOS 27.0 or later\r\n"), QVersionNumber(27));
+    QCOMPARE(needs("v0.20.0", "Requires macOS 15 or later."), QVersionNumber(15));
+    // Prose is not the line, and 0.x without one runs wherever this build does.
+    QVERIFY(needs("v0.20.0", "It no longer requires macOS 15 or later to import.").isNull());
+    QVERIFY(needs("v0.20.0", "").isNull());
+    // 1.0 is the Swift app: without the line it still needs macOS 27.
+    QCOMPARE(needs("v1.0.0", "").toString(), QString("27"));
+    QCOMPARE(needs("v1.0.0", "Works on macOS 14 or later, it says here."), QVersionNumber(27));
+  }
+  void releaseForANewerMacOSIsNotOffered() {
+    body = QJsonDocument(QJsonArray{release("v1.0.0"), release("v0.19.1")}).toJson();
+    for (const auto &system : {QVersionNumber(14, 0), QVersionNumber(15, 7, 2), QVersionNumber(26, 6, 1)}) {
+      UpdateChecker checker("0.19.1", nullptr, system);
+      QVERIFY(checker.setEndpoint(endpoint));
+      QSignalSpy current(&checker, &UpdateChecker::upToDate), offered(&checker, &UpdateChecker::available);
+      checker.check(false);
+      QTRY_VERIFY(!checker.checking());
+      QCOMPARE(current.count(), 0);  // an automatic check says nothing
+      checker.check(true);
+      QTRY_COMPARE(current.count(), 1);
+      QCOMPARE(offered.count(), 0);
+      QVERIFY(checker.availableVersion().isEmpty());
+      QCOMPARE(checker.heldBack(), QString("Musix 1.0.0 needs macOS 27 or later."));
+      QVERIFY2(checker.status().contains("needs macOS 27"), qPrintable(checker.status()));
+    }
+  }
+  void releaseForThisMacOSIsOffered() {
+    body = QJsonDocument(QJsonArray{release("v1.0.0"), release("v0.19.1")}).toJson();
+    for (const auto &system : {QVersionNumber(27), QVersionNumber(27, 0, 0), QVersionNumber(27, 3, 1), QVersionNumber(28)}) {
+      UpdateChecker checker("0.19.1", nullptr, system);
+      QVERIFY(checker.setEndpoint(endpoint));
+      QSignalSpy offered(&checker, &UpdateChecker::available);
+      checker.check(true);
+      QTRY_COMPARE(offered.count(), 1);
+      QCOMPARE(offered.first().at(0).toString(), QString("1.0.0"));
+      QVERIFY(checker.heldBack().isEmpty());
+    }
+  }
+  void olderLineIsStillOfferedBehindANewerOne() {
+    body = QJsonDocument(QJsonArray{release("v1.1.0"), release("v1.0.0"), release("v0.19.2"), release("v0.19.1")}).toJson();
+    UpdateChecker checker("0.19.1", nullptr, QVersionNumber(15));
+    QVERIFY(checker.setEndpoint(endpoint));
+    QSignalSpy offered(&checker, &UpdateChecker::available);
+    checker.check(true);
+    QTRY_COMPARE(offered.count(), 1);
+    QCOMPARE(offered.first().at(0).toString(), QString("0.19.2"));
+    QVERIFY(checker.heldBack().isEmpty());
+  }
+#ifdef Q_OS_MACOS
+  void systemVersionIsTheRealOne() {
+    // A build that macOS answers with a compatibility version (10.16, 16.0)
+    // would hold releases back from Macs that can run them.
+    QProcess tool;
+    tool.start("/usr/bin/sw_vers", {"-productVersion"});
+    QVERIFY(tool.waitForFinished());
+    const auto real = QVersionNumber::fromString(QString::fromLatin1(tool.readAllStandardOutput()).trimmed());
+    QCOMPARE(QOperatingSystemVersion::current().version().majorVersion(), real.majorVersion());
+  }
+#endif
   void rateLimitSaysSo() {
     status = "403 Forbidden";
     headers = "x-ratelimit-remaining: 0\r\nx-ratelimit-reset: " + QByteArray::number(QDateTime::currentSecsSinceEpoch() + 1800) + "\r\n";
