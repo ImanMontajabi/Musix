@@ -9,8 +9,8 @@ drop the expected failure and the note in the release notes.
 ## A seek before playback lands on the whole second
 
 **Report:** [COIN-1332](https://qt-project.atlassian.net/browse/COIN-1332)
-· **Affects:** Qt 6.11.2 as shipped, and still present in Qt's 6.12 and dev
-branches · **Found:** 2026-09-28
+· **Affects:** Qt 6.11.2 as shipped · **Fixed in:** Qt 6.12.1 (qtmultimedia
+9d688739c, 2026-10-22; the report itself is still open) · **Found:** 2026-09-28
 
 Seeking a song before it has started playing, including one Musix restores
 paused when it opens, can land up to a second earlier than chosen. Resuming a
@@ -31,8 +31,9 @@ itself asks for zero tolerance; the target is already wrong. Building it as
 `CMTimeMakeWithSeconds(pos / 1000.0, NSEC_PER_SEC)` would fix it.
 
 **Test.** `CrossfadeTest::aSeekBeforePlaybackLandsOnTheWholeSecond` in
-`tests/crossfade_test.cpp` expects the failure (`QEXPECT_FAIL`). If Qt fixes
-it, the test reports an unexpected pass, which fails the release checks.
+`tests/crossfade_test.cpp` expects the failure (`QEXPECT_FAIL`) on a Qt older
+than 6.12.1, and an exact seek from there on. The note goes when Musix ships
+6.12.1 or later.
 
 **Not worked around.** A workaround that holds the output silent and seeks
 again once the clock runs was written and measured (40–70 ms of added

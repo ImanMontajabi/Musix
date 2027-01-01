@@ -32,9 +32,16 @@ if [ "${1:-}" = "--dmg-only" ]; then dmg_ffmpeg; rc=$?; [ $rc -eq 2 ] && echo "b
 # that ships; this builds it if it is not already built (a no-op otherwise).
 "$root/scripts/build-ffmpeg.sh" > "$root/build-packaging/ffmpeg-check.log" 2>&1 || { echo "building the packaged ffmpeg failed; see build-packaging/ffmpeg-check.log" >&2; exit 1; }
 export SUNG_PACKAGED_FFMPEG_DIR="$root/build-packaging/ffmpeg-out/bin"
-"$root/scripts/test.sh"
+# Against the Qt that ships, not Homebrew's: in December 2026 Homebrew moved to
+# 6.12.1 by itself while the DMG kept 6.11.2, and the suites were then testing a
+# Qt no user has. CMake remembers the Qt it found, so these builds are separate.
+CMAKE_PREFIX_PATH="$("$root/scripts/fetch-qt.sh" | tail -1)" || { echo "fetching the packaged Qt failed" >&2; exit 1; }
+export CMAKE_PREFIX_PATH
+# Qt's own binaries prefer an FFmpeg media backend that the DMG leaves out.
+export QT_MEDIA_BACKEND=darwin
+MUSIX_TEST_BUILD="$root/build-tests-release" "$root/scripts/test.sh"
 unit=$?
-python3 "$root/tests/verify.py" --build-dir "$root/build-diag" --output "$out"
+python3 "$root/tests/verify.py" --build-dir "$root/build-diag-release" --output "$out"
 suites=$?
 
 # 0.14.1 through 0.15.1 showed every YouTube song at twice its length for anyone
@@ -51,6 +58,9 @@ else
   echo "the streamed-song length check did not run and pass in $out/ui-playback.log; a release needs it" >&2
 fi
 
+# Every Qt the builds found has to be the packaged one.
+qt_wrong="$(sed -n 's/^Qt6_DIR:PATH=//p' "$root/build-tests-release/CMakeCache.txt" "$root/build-diag-release/CMakeCache.txt" | grep -vF "$CMAKE_PREFIX_PATH/")"
+
 dmg_ffmpeg; dmgff=$?
 
 echo
@@ -58,5 +68,6 @@ echo "ctest and Python:  $([ $unit -eq 0 ] && echo passed || echo "FAILED (exit 
 echo "UI and live suites: $([ $suites -eq 0 ] && echo passed || echo "FAILED, see $out/report.txt")"
 [ $suites -ne 0 ] && grep -v '^PASS' "$out/report.txt"
 echo "Streamed song length: $([ $streamed -eq 0 ] && echo passed || echo "MISSING")"
+echo "Qt tested:          $([ -z "$qt_wrong" ] && echo "the packaged one" || echo "WRONG: $qt_wrong")"
 echo "ffmpeg in the DMG:  $([ $dmgff -eq 0 ] && echo identical || [ $dmgff -eq 2 ] && echo "NOT CHECKED, no DMG yet: run release-checks.sh --dmg-only after package-dmg.sh" || echo "DIFFERS")"
-[ $unit -eq 0 ] && [ $suites -eq 0 ] && [ $streamed -eq 0 ] && [ $dmgff -ne 1 ]
+[ $unit -eq 0 ] && [ $suites -eq 0 ] && [ $streamed -eq 0 ] && [ -z "$qt_wrong" ] && [ $dmgff -ne 1 ]

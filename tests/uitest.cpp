@@ -8,6 +8,7 @@
 #include <QQmlContext>
 #include "rowselection.h"
 #include "roundedart.h"
+#include "updatechecker.h"
 #include <QDir>
 #include <QDataStream>
 #include <QJsonDocument>
@@ -28,6 +29,8 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QWheelEvent>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QtTest>
 #include <cstdio>
 #include <functional>
@@ -1305,6 +1308,33 @@ void runLibraryQolTests(Backend *b,QQuickWindow *w) {
   check(volume&&volume->isVisible()&&notification&&!notification->isVisible(),"settings filters unrelated controls");shot("01-settings-search");
   if(settings){settings->setProperty("searchQuery","no-such-setting");}QTest::qWait(100);auto empty=findItem(w->contentItem(),"settingsNoResults");check(empty&&empty->isVisible(),"settings no matches state");
   if(settings){QMetaObject::invokeMethod(settings,"close");}QTest::qWait(250);
+  {
+    // A release for a macOS newer than any: the check must not offer it, and
+    // must not call this version the newest one without saying so.
+    QTcpServer github;github.listen(QHostAddress::LocalHost);
+    QObject::connect(&github,&QTcpServer::newConnection,&github,[&]{
+      auto socket=github.nextPendingConnection();
+      QObject::connect(socket,&QTcpSocket::readyRead,socket,[socket]{
+        if(!socket->readAll().contains("\r\n\r\n"))return;
+        const QByteArray body=R"([{"tag_name":"v9.0.0","draft":false,"prerelease":false,"body":"Requires macOS 99.0 or later.","assets":[{"name":"Musix-9.0.0-arm64.dmg"}]}])";
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+        socket->disconnectFromHost();
+      });
+    });
+    auto updates=qobject_cast<UpdateChecker*>(qmlContext(w)->contextProperty("updates").value<QObject*>());
+    auto dialog=w->findChild<QObject*>("updateDialog");
+    check(updates&&dialog&&updates->setEndpoint(QUrl(QString("http://127.0.0.1:%1/").arg(github.serverPort()))),"update check has a stand-in");
+    if(updates&&dialog){
+      updates->check(true);
+      check(QTest::qWaitFor([&]{return dialog->property("opened").toBool();},5000)&&dialog->property("mode").toString()=="current","release for a newer macOS is not offered");
+      auto text=findItem(w->contentItem(),"updateDialogText");
+      const auto said=text?text->property("text").toString():QString();
+      fprintf(stdout,"UPDATE_TEXT %s\n",qPrintable(said));
+      check(said=="Musix "+updates->currentVersion()+" is the newest version for this version of macOS. Musix 9.0.0 needs macOS 99 or later.","update dialog says what the newer release needs");
+      shot("01b-update-held-back");
+      QMetaObject::invokeMethod(dialog,"close");QTest::qWait(250);
+    }
+  }
   auto smart=w->findChild<QObject*>("smartPlaylistDialog");check(smart,"smart playlist dialog exists");
   if(smart){QMetaObject::invokeMethod(smart,"edit",Q_ARG(QVariant,QString()));}QTest::qWait(300);
   auto name=findItem(w->contentItem(),"smartName"),artist=findItem(w->contentItem(),"smartArtist");
