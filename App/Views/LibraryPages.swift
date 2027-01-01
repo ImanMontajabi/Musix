@@ -54,6 +54,7 @@ struct ArtistsPage: View {
           .padding(.vertical, 2)
         }
       }
+      .spacePlays()
     }
   }
 }

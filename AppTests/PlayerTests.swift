@@ -5,7 +5,7 @@ import Testing
 @testable import Musix
 
 /// An engine without sound, which does only what the test tells it to.
-private actor SilentEngine: SoundEngine {
+actor SilentEngine: SoundEngine {
   nonisolated let events: AsyncStream<AudioEngine.Event>
   private let report: AsyncStream<AudioEngine.Event>.Continuation
   private(set) var status = AudioEngine.Status()
@@ -61,7 +61,7 @@ nonisolated private struct TestFiles: SongFiles {
 }
 
 @MainActor
-private final class Setup {
+final class PlayerSetup {
   let profile = Profile(isolatedAt: .temporaryDirectory.appending(path: "musix-player-\(UUID().uuidString)"))
   let engine = SilentEngine()
   let library: LibraryModel
@@ -98,7 +98,7 @@ private final class Setup {
 @MainActor
 struct PlayerTests {
   @Test func songsFollowEachOtherAndEachIsRecorded() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.play(setup.tracks("abc"), at: 1)
     #expect(await setup.plays("b"))
     #expect(await setup.follows("c"))
@@ -111,7 +111,7 @@ struct PlayerTests {
   }
 
   @Test func whatComesNextChangesWithTheQueue() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.play(setup.tracks("abc"))
     #expect(await setup.follows("b"))
     player.playNext(setup.tracks("x"))
@@ -126,7 +126,7 @@ struct PlayerTests {
   }
 
   @Test func previousGoesBackToTheStartFirst() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.play(setup.tracks("ab"), at: 1)
     #expect(await setup.plays("b"))
     await setup.engine.go(to: 40)
@@ -139,7 +139,7 @@ struct PlayerTests {
   }
 
   @Test func pausedItStaysPausedWhenSkipping() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.play(setup.tracks("ab"))
     #expect(await setup.plays("a"))
     player.pause()
@@ -150,14 +150,14 @@ struct PlayerTests {
   }
 
   @Test func aSongThatCannotBePlayedIsNamedAndSkipped() async {
-    let setup = await Setup(missing: ["a"]), player = setup.player
+    let setup = await PlayerSetup(missing: ["a"]), player = setup.player
     player.play(setup.tracks("ab"))
     #expect(await setup.eventually { player.current?.title == "b" })
     #expect(await setup.eventually { await setup.engine.loaded == ["b"] })
   }
 
   @Test func threeFailuresInARowStopIt() async {
-    let setup = await Setup(missing: ["a", "b", "c", "d"]), player = setup.player
+    let setup = await PlayerSetup(missing: ["a", "b", "c", "d"]), player = setup.player
     player.play(setup.tracks("abcd"))
     #expect(await setup.eventually { player.phase == .paused })
     #expect(player.current?.title == "c" && player.problem?.hasPrefix("c: ") == true)
@@ -165,7 +165,7 @@ struct PlayerTests {
   }
 
   @Test func losingTheHeadphonesPausesAndPlayGoesOn() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.setPausesWhenOutputIsLost(true)
     #expect(await setup.eventually { await setup.engine.pauses })
     player.play(setup.tracks("a"))
@@ -179,7 +179,7 @@ struct PlayerTests {
   }
 
   @Test func theNextStartTakesUpWhereThisOneLeftOff() async {
-    let setup = await Setup(), player = setup.player
+    let setup = await PlayerSetup(), player = setup.player
     player.play(setup.tracks("abc"), at: 1)
     player.setVolume(0.3)
     #expect(await setup.plays("b"))

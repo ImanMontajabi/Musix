@@ -49,6 +49,7 @@ private struct Sidebar: View {
         ForEach(Destination.library) { SidebarRow(destination: $0) }
       }
     }
+    .spacePlays()
     .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
   }
 }

@@ -14,6 +14,7 @@ struct QueueView: View {
           List(entries) { entry in
             QueueRow(entry: entry, isCurrent: entry.index == player.queue.index)
           }
+          .spacePlays()
           .onAppear {
             if let index = player.queue.index { scroll.scrollTo(entries[index].id, anchor: .center) }
           }

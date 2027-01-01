@@ -31,6 +31,7 @@ struct CatalogueList<Header: View>: View {
     } primaryAction: { ids in
       if let item = items(ids).first { activate(item) }
     }
+    .spacePlays()
   }
 
   private func items(_ ids: Set<CatalogueItem.ID>) -> [CatalogueItem] {

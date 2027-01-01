@@ -47,11 +47,29 @@ struct TrackList<Header: View>: View {
         player.play(entries.map(\.track), at: first.index)
       }
     }
+    .spacePlays()
     .accessibilityIdentifier("tracks")
   }
 
   private func tracks(_ ids: Set<TrackEntry.ID>) -> [Track] {
     entries.filter { ids.contains($0.id) }.map(\.track)
+  }
+}
+
+extension View {
+  /// A list keeps the space bar for itself, and the menu that has it as its shortcut never hears of it.
+  func spacePlays() -> some View { modifier(SpacePlays()) }
+}
+
+private struct SpacePlays: ViewModifier {
+  @Environment(Player.self) private var player
+
+  func body(content: Content) -> some View {
+    content.onKeyPress(.space) {
+      guard player.current != nil else { return .ignored }
+      player.toggle()
+      return .handled
+    }
   }
 }
 

@@ -405,8 +405,8 @@ final class Player {
         await self?.refresh()
         ticks += 1
         // So that a crash costs half a minute at most.
-        if ticks.isMultiple(of: 60) { self?.savePlace() }
-        try? await Task.sleep(for: .milliseconds(500))
+        if ticks.isMultiple(of: 30) { self?.savePlace() }
+        try? await Task.sleep(for: .seconds(1))
       }
     }
   }

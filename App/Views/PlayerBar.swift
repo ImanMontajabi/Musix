@@ -9,16 +9,21 @@ struct PlayerBar: View {
   @Binding var showsQueue: Bool
 
   @Environment(Player.self) private var player
+  @State private var hasRoomForVolume = true
 
   var body: some View {
     VStack(spacing: 8) {
       if let problem = player.problem { ProblemLine(text: problem) }
-      // The volume is the one thing that also has keys, a menu and the Mac's own, so it goes first.
-      ViewThatFits(in: .horizontal) {
-        line(showsVolume: true)
-        line(showsVolume: false)
+      HStack(spacing: 16) {
+        TransportButtons()
+        NowPlayingLine(track: track)
+        if hasRoomForVolume { VolumeSlider().frame(width: 110) }
+        SideButtons(track: track, showsQueue: $showsQueue)
       }
     }
+    // Not ViewThatFits, which would measure all of it again each time the position moves. The volume goes because it
+    // also has keys, a menu and the Mac's own.
+    .onGeometryChange(for: Bool.self) { $0.size.width > 700 } action: { hasRoomForVolume = $0 }
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
     .frame(maxWidth: 960)
@@ -28,15 +33,6 @@ struct PlayerBar: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Player")
     .accessibilityIdentifier("player")
-  }
-
-  private func line(showsVolume: Bool) -> some View {
-    HStack(spacing: 16) {
-      TransportButtons()
-      NowPlayingLine(track: track)
-      if showsVolume { VolumeSlider().frame(width: 110) }
-      SideButtons(track: track, showsQueue: $showsQueue)
-    }
   }
 }
 
@@ -141,11 +137,11 @@ private struct NowPlayingLine: View {
         Scrubber()
       }
     }
-    .frame(minWidth: 220, idealWidth: 320, maxWidth: .infinity)
+    .frame(minWidth: 220, maxWidth: .infinity)
   }
 }
 
-/// A view of its own, because it alone changes twice a second.
+/// A view of its own, because it alone changes every second.
 private struct Scrubber: View {
   @Environment(Player.self) private var player
   /// Where the knob is while it is being dragged.
