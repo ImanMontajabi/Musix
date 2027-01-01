@@ -14,7 +14,7 @@ struct PlayerBarTests {
     let setup = await PlayerSetup()
     let host = NSHostingView(
       rootView: PlayerBar(track: setup.tracks("a")[0], showsQueue: .constant(false))
-        .environment(setup.player).environment(setup.library))
+        .environment(setup.player).environment(setup.library).environment(setup.telegram))
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1200, height: 200), styleMask: [.borderless], backing: .buffered,
       defer: false)

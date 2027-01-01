@@ -27,6 +27,22 @@ xcodebuild -project Musix.xcodeproj -scheme Musix -configuration Release -derive
 app="$out/Musix.app"
 rm -rf "$app"
 ditto "$derived/Build/Products/Release/Musix.app" "$app"
+# The app's own id and hash for Telegram, from the environment (CI's secrets) or the untracked file that 0.19.x is
+# built with. Without them, as in a pull request's build, the app says it has no Telegram. Never printed.
+python3 -I - "$app/Contents/Info.plist" "$root/telegram-api.local.cmake" <<'TELEGRAM'
+import os, pathlib, plistlib, re, sys
+plist, local = map(pathlib.Path, sys.argv[1:])
+text = local.read_text() if local.is_file() else ''
+def value(name):
+    found = re.search(r'set\(\s*' + name + r'\s+"?([^"\s)]+)"?\s*\)', text)
+    return os.environ.get(name) or (found[1] if found else '')
+api_id, api_hash = value('MUSIX_TELEGRAM_API_ID'), value('MUSIX_TELEGRAM_API_HASH')
+if api_id and api_hash:
+    info = plistlib.loads(plist.read_bytes())
+    info.update(MusixTelegramAPIID=api_id, MusixTelegramAPIHash=api_hash)
+    plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+print('with Telegram' if api_id and api_hash else 'without Telegram: no API id and hash were given')
+TELEGRAM
 # The Python helpers and what they run on, then the signature over all of it.
 scripts/bundle-payload.sh "$app"
 codesign --force --deep --sign - "$app"

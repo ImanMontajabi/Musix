@@ -11,6 +11,7 @@ final class AppModel {
   let search: SearchModel
   let library: LibraryModel
   let folders: FoldersModel
+  let telegram: Telegram
   let player: Player
   let nowPlaying: NowPlaying
   /// What `AsyncImage` loads covers with: through the app's network settings, and cached in the profile.
@@ -31,17 +32,42 @@ final class AppModel {
     let catalogue = Catalogue(bridge: helpers)
     self.catalogue = catalogue
     folders = FoldersModel(library: library, folders: MusicFolders(bridge: helpers, profile: launch.profile))
+    // The player needs Telegram's songs, and Telegram the player's queue.
+    weak var queue: Player?
+    telegram = Telegram(
+      bridge: helpers, profile: launch.profile, credentials: Self.telegramCredentials,
+      shelf: .init(
+        change: { [library] body in
+          var answer: Bool?
+          library.change { answer = body(&$0) }
+          return answer
+        }, updateQueue: { queue?.update($0) }))
     player = Player(
-      engine: AudioEngine(), files: AllSongFiles(store: SongStore(profile: launch.profile, catalogue: catalogue, network: network)),
+      engine: AudioEngine(),
+      files: AllSongFiles(
+        store: SongStore(profile: launch.profile, catalogue: catalogue, network: network), telegram: telegram.songs),
       library: library, settingsFile: SettingsFile(profile: launch.profile))
+    queue = player
     nowPlaying = NowPlaying(player: player, images: images)
     search = SearchModel { try await catalogue.search($0, for: $1) }
+  }
+
+  /// Put there by scripts/build-release.sh. A build made by Xcode alone takes them from its environment.
+  private static var telegramCredentials: TelegramCredentials? {
+    let environment = ProcessInfo.processInfo.environment
+    func value(_ key: String, _ variable: String) -> String? {
+      Bundle.main.object(forInfoDictionaryKey: key) as? String ?? environment[variable]
+    }
+    return TelegramCredentials(
+      id: value("MusixTelegramAPIID", "MUSIX_TELEGRAM_API_ID"),
+      hash: value("MusixTelegramAPIHash", "MUSIX_TELEGRAM_API_HASH"))
   }
 
   /// Everything as it was left last time.
   func open() async {
     await library.open()
     await player.restore()
+    await telegram.start()
   }
 
   /// The page and the looks this run was asked for.
@@ -54,6 +80,10 @@ final class AppModel {
     navigation.showsQueue = launch.showsQueue
     if launch.isPlaying { player.play() }
     guard let page = launch.page else { return }
+    if page.hasPrefix("settings-"), let tab = SettingsTab(rawValue: String(page.dropFirst("settings-".count))) {
+      navigation.openSettings(at: tab)
+      return
+    }
     if let destination = Destination(rawValue: page) {
       navigation.selection = destination
     } else if page == "album", let album = library.shelves.albums.first {

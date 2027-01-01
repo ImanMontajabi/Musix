@@ -36,10 +36,10 @@ enum ChildProcess {
   }
 
   /// Ends every child still running. For when the app quits, as they would otherwise outlive it.
-  public static func stopAll() { RunningChild.stopAll() }
+  public static func stopAll() { Children.stopAll() }
 }
 
-private final class RunningChild: Sendable {
+private final class RunningChild: Child {
   private struct State {
     var pid: pid_t?
     var isCancelled = false
@@ -51,12 +51,7 @@ private final class RunningChild: Sendable {
   }
 
   private let state = Mutex(State())
-  private static let live = Mutex<[pid_t: RunningChild]>([:])
   private static let queue = DispatchQueue(label: "Musix.ChildProcess")
-
-  static func stopAll() {
-    for child in live.withLock({ Array($0.values) }) { child.stop() }
-  }
 
   func run(
     _ executable: URL, _ arguments: [String], environment: [String: String], input: Data
@@ -81,7 +76,7 @@ private final class RunningChild: Sendable {
 
   /// Kills the child's whole process group. Under the lock, and only until it is reaped: after that the number may
   /// belong to somebody else.
-  private func stop() {
+  func stop() {
     state.withLock { state in
       if let pid = state.pid, state.waitStatus == nil { kill(-pid, SIGKILL) }
     }
@@ -90,53 +85,16 @@ private final class RunningChild: Sendable {
   private func start(
     _ executable: URL, _ arguments: [String], _ environment: [String: String], _ input: Data
   ) throws {
-    let stdin = try Pipe(), stdout = try Pipe(), stderr = try Pipe()
-
-    var actions: posix_spawn_file_actions_t?
-    posix_spawn_file_actions_init(&actions)
-    defer { posix_spawn_file_actions_destroy(&actions) }
-    posix_spawn_file_actions_adddup2(&actions, stdin.read, STDIN_FILENO)
-    posix_spawn_file_actions_adddup2(&actions, stdout.write, STDOUT_FILENO)
-    posix_spawn_file_actions_adddup2(&actions, stderr.write, STDERR_FILENO)
-
-    var attributes: posix_spawnattr_t?
-    posix_spawnattr_init(&attributes)
-    defer { posix_spawnattr_destroy(&attributes) }
-    var none = sigset_t(), all = sigset_t()
-    sigemptyset(&none)
-    sigfillset(&all)
-    posix_spawnattr_setsigmask(&attributes, &none)
-    posix_spawnattr_setsigdefault(&attributes, &all)
-    // A session of its own, which makes it the leader of a group that `stop` can kill, and none of our files.
-    let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
-    posix_spawnattr_setflags(&attributes, Int16(flags))
-
-    let path = executable.path(percentEncoded: false)
-    var pid: pid_t = 0
-    let code = withCStrings([path] + arguments) { argv in
-      withCStrings(environment.map { "\($0.key)=\($0.value)" }) { envp in
-        // Recorded in the same breath as it is started, so a cancellation finds either no process or its number.
-        state.withLock { state in
-          let code = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
-          if code == 0 { state.pid = pid }
-          return code
-        }
-      }
+    let child = try Spawned(executable, arguments, environment) { spawn in
+      // Recorded in the same breath as it is started, so a cancellation finds either no process or its number.
+      state.withLock { $0.pid = spawn() }
     }
-    close(stdin.read)
-    close(stdout.write)
-    close(stderr.write)
-    guard code == 0 else {
-      close(stdin.write)
-      close(stdout.read)
-      close(stderr.read)
-      throw ChildProcess.CouldNotStart(code: code)
-    }
-    Self.live.withLock { $0[pid] = self }
+    let pid = child.pid
+    Children.add(self, pid)
 
-    send(input, to: stdin.write)
-    collect(stdout.read) { $0.output.append($1) }
-    collect(stderr.read) { $0.errors.append($1) }
+    send(input, to: child.stdin)
+    collect(child.stdout) { $0.output.append($1) }
+    collect(child.stderr) { $0.errors.append($1) }
 
     let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: Self.queue)
     source.setEventHandler { [pid] in
@@ -147,7 +105,7 @@ private final class RunningChild: Sendable {
         while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
         state.waitStatus = status
       }
-      Self.live.withLock { _ = $0.removeValue(forKey: pid) }
+      Children.remove(pid)
       source.cancel()
       self.finishIfDone()
     }
@@ -204,6 +162,79 @@ private final class RunningChild: Sendable {
       return state.continuation
     }
     continuation?.resume(throwing: error)
+  }
+}
+
+/// A process that `ChildProcess.stopAll` can end.
+protocol Child: AnyObject, Sendable {
+  func stop()
+}
+
+enum Children {
+  private static let live = Mutex<[pid_t: any Child]>([:])
+
+  static func add(_ child: any Child, _ pid: pid_t) { live.withLock { $0[pid] = child } }
+  static func remove(_ pid: pid_t) { live.withLock { _ = $0.removeValue(forKey: pid) } }
+  static func stopAll() {
+    for child in live.withLock({ Array($0.values) }) { child.stop() }
+  }
+}
+
+/// A process that has just been started, and our ends of its pipes.
+struct Spawned {
+  let pid: pid_t
+  let stdin: Int32
+  let stdout: Int32
+  let stderr: Int32
+
+  /// `record` calls what it is given, which starts the process and returns its number, or nil if it did not start.
+  init(
+    _ executable: URL, _ arguments: [String], _ environment: [String: String], record: (() -> pid_t?) -> Void
+  ) throws {
+    let stdin = try Pipe(), stdout = try Pipe(), stderr = try Pipe()
+
+    var actions: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&actions)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    posix_spawn_file_actions_adddup2(&actions, stdin.read, STDIN_FILENO)
+    posix_spawn_file_actions_adddup2(&actions, stdout.write, STDOUT_FILENO)
+    posix_spawn_file_actions_adddup2(&actions, stderr.write, STDERR_FILENO)
+
+    var attributes: posix_spawnattr_t?
+    posix_spawnattr_init(&attributes)
+    defer { posix_spawnattr_destroy(&attributes) }
+    var none = sigset_t(), all = sigset_t()
+    sigemptyset(&none)
+    sigfillset(&all)
+    posix_spawnattr_setsigmask(&attributes, &none)
+    posix_spawnattr_setsigdefault(&attributes, &all)
+    // A session of its own, which makes it the leader of a group that `stop` can kill, and none of our files.
+    let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+    posix_spawnattr_setflags(&attributes, Int16(flags))
+
+    let path = executable.path(percentEncoded: false)
+    var pid: pid_t = 0, code: Int32 = 0
+    withCStrings([path] + arguments) { argv in
+      withCStrings(environment.map { "\($0.key)=\($0.value)" }) { envp in
+        record {
+          code = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
+          return code == 0 ? pid : nil
+        }
+      }
+    }
+    close(stdin.read)
+    close(stdout.write)
+    close(stderr.write)
+    guard code == 0 else {
+      close(stdin.write)
+      close(stdout.read)
+      close(stderr.read)
+      throw ChildProcess.CouldNotStart(code: code)
+    }
+    self.pid = pid
+    self.stdin = stdin.write
+    self.stdout = stdout.read
+    self.stderr = stderr.read
   }
 }
 

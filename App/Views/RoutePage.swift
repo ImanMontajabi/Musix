@@ -24,7 +24,12 @@ struct RoutePage: View {
       }
     case .playlist(let id):
       if let playlist = library.library.playlists.first(where: { $0.id == id }) {
-        collection(playlist.title, "", playlist.cover, playlist.tracks)
+        TrackList(playlist.tracks) {
+          CollectionHeader(title: playlist.title, artwork: playlist.cover, tracks: playlist.tracks) {
+            if playlist.telegramKey != nil { TelegramPlaylistControls(playlist: playlist) }
+          }
+        }
+        .navigationTitle(playlist.title)
       } else {
         Gone()
       }

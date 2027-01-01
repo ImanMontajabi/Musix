@@ -18,6 +18,7 @@ struct MusixApp: App {
         .environment(model.player)
         .environment(model.library)
         .environment(model.folders)
+        .environment(model.telegram)
         .asyncImageURLSession(model.images)
     }
     .defaultSize(width: 1180, height: 800)
@@ -26,10 +27,11 @@ struct MusixApp: App {
     .commands { PlaybackCommands(player: model.player, navigation: model.navigation) }
 
     SwiftUI.Settings {
-      SettingsView()
+      SettingsView(navigation: model.navigation)
         .environment(model.player)
         .environment(model.library)
         .environment(model.folders)
+        .environment(model.telegram)
     }
   }
 

@@ -81,6 +81,7 @@ struct TrackRow: View {
   let track: Track
 
   @Environment(Player.self) private var player
+  @Environment(Telegram.self) private var telegram
 
   var body: some View {
     let isCurrent = player.current?.id == track.id
@@ -100,12 +101,14 @@ struct TrackRow: View {
       if !track.album.isEmpty {
         Text(track.album).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
       }
+      if let state = telegram.offline[track.id] { OfflineBadge(state: state) }
       Text(track.length.map { Duration.seconds($0).trackLength } ?? "")
         .monospacedDigit()
         .foregroundStyle(.secondary)
         .frame(minWidth: 44, alignment: .trailing)
     }
     .padding(.vertical, 2)
+    .findsCover(of: track)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isCurrent ? .isSelected : [])
   }
@@ -129,6 +132,7 @@ struct TrackMenu: View {
 
   @Environment(Player.self) private var player
   @Environment(LibraryModel.self) private var library
+  @Environment(Telegram.self) private var telegram
 
   var body: some View {
     if !tracks.isEmpty {
@@ -140,6 +144,16 @@ struct TrackMenu: View {
         Button("Remove from Favourites") { library.setFavourite(false, tracks) }
       } else {
         Button("Add to Favourites") { library.setFavourite(true, tracks) }
+      }
+      let chatted = tracks.filter { if case .telegram = $0.origin { true } else { false } }
+      if !chatted.isEmpty {
+        Divider()
+        if chatted.contains(where: { telegram.offline[$0.id] == nil || telegram.offline[$0.id] == .failed }) {
+          Button("Keep Offline") { Task { await telegram.keepOffline(chatted) } }
+        }
+        if chatted.contains(where: { telegram.offline[$0.id] != nil }) {
+          Button("Stop Keeping Offline") { Task { await telegram.stopKeeping(chatted) } }
+        }
       }
       let paths = tracks.compactMap(\.path)
       if !paths.isEmpty {

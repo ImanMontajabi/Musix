@@ -181,6 +181,20 @@ final class Player {
     }
   }
 
+  /// Something has been learned about songs that are lined up: a cover, a length.
+  func update(_ body: (inout Track) -> Void) {
+    let before = queue
+    queue.update(body)
+    guard queue != before else { return }
+    // The same songs as before, so what is loaded stays loaded.
+    if var track = planned?.track {
+      body(&track)
+      planned?.track = track
+    }
+    if length == 0 { length = queue.current?.length ?? 0 }
+    savePlace()
+  }
+
   var canGoNext: Bool { queue.nextIndex != nil }
 
   // MARK: Settings
@@ -319,6 +333,7 @@ final class Player {
   private func fail(_ error: any Error, staying: Bool = false) {
     let title = queue.current?.title ?? ""
     let reason = (error as? HelperError)?.text ?? (error as? SongFileError)?.text ?? (error as? StreamError)?.text
+      ?? (error as? TelegramError)?.text
     problem = reason.map { "\(title): \($0)" } ?? String(localized: "“\(title)” couldn’t be played.")
     playing = nil
     failures += 1

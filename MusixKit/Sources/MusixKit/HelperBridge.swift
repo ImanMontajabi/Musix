@@ -19,6 +19,7 @@ public actor HelperBridge {
   private let runtime: PythonRuntime
   private let payload: HelperPayload
   private var environment: HelperEnvironment
+  private var sessions: [ObjectIdentifier: LineChild] = [:]
 
   public init(payload: HelperPayload, profile: Profile, version: String, network: NetworkSettings = .system) {
     self.payload = payload
@@ -26,8 +27,11 @@ public actor HelperBridge {
     environment = HelperEnvironment(network: network, payload: payload, version: version)
   }
 
-  /// Applies to every helper started from now on. A helper that stays up (Telegram's) has to be restarted here.
-  public func use(_ network: NetworkSettings) { environment.network = network }
+  /// Applies to every helper started from now on. One that stays up is ended, and whoever needs it starts it again.
+  public func use(_ network: NetworkSettings) {
+    environment.network = network
+    sessions.values.forEach { $0.close() }
+  }
 
   /// Gets the runtime ready. Requests made meanwhile are served from the bundle.
   public func prepare(updatingResolver: Bool) async {
@@ -65,6 +69,26 @@ public actor HelperBridge {
     guard status.ok else { throw HelperError.failed(status.error ?? "") }
     do { return try decoder.decode(Reply.self, from: result.output) } catch { throw HelperError.noReply }
   }
+
+  /// Runs `script`, a helper that stays up, for as long as `body` does.
+  func converse(
+    with script: String, environment extra: [String: String], _ body: @Sendable (LineChild) async -> Void
+  ) async throws {
+    let path = payload.scripts.appending(path: script).path(percentEncoded: false)
+    let variables = environment.variables.merging(extra) { $1 }
+    try await runtime.withPython { python in
+      guard let child = try? LineChild(python, [path], environment: variables) else { throw HelperError.notInstalled }
+      await self.keep(child)
+      await body(child)
+      child.close()
+      // Not done before it has gone: until then it uses the runtime.
+      for await _ in child.lines {}
+      await self.forget(child)
+    }
+  }
+
+  private func keep(_ child: LineChild) { sessions[ObjectIdentifier(child)] = child }
+  private func forget(_ child: LineChild) { sessions[ObjectIdentifier(child)] = nil }
 
   private struct Status: Decodable {
     let ok: Bool

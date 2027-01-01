@@ -6,6 +6,9 @@ struct MainView: View {
   let search: SearchModel
   let catalogue: Catalogue
 
+  @Environment(Telegram.self) private var telegram
+  @Environment(\.openSettings) private var openSettings
+
   var body: some View {
     NavigationSplitView {
       Sidebar(navigation: navigation)
@@ -23,6 +26,9 @@ struct MainView: View {
       }
     }
     .frame(minWidth: 820, minHeight: 480)
+    .telegramNotice(telegram)
+    .environment(navigation)
+    .onChange(of: navigation.settingsRequests) { openSettings() }
   }
 }
 

@@ -24,12 +24,14 @@ nonisolated protocol SongFiles: Sendable {
 /// The songs of this Musix: the user's own files, and YouTube's by way of the cache.
 nonisolated struct AllSongFiles: SongFiles {
   let store: SongStore
+  let telegram: TelegramSongs
 
   func isAtHand(_ track: Track) -> Bool {
     switch track.origin {
     case .file: true
     case .youtube(let video): store.cached(video) != nil
-    case .telegram, .server: false
+    case .telegram: telegram.file(of: track.id) != nil
+    case .server: false
     }
   }
 
@@ -39,7 +41,8 @@ nonisolated struct AllSongFiles: SongFiles {
       guard FileManager.default.fileExists(atPath: path) else { throw SongFileError.missing }
       return .file(URL(filePath: path))
     case .youtube(let video): return try await store.song(video)
-    case .telegram, .server: throw SongFileError.unsupportedSource
+    case .telegram: return try await telegram.song(track)
+    case .server: throw SongFileError.unsupportedSource
     }
   }
 }

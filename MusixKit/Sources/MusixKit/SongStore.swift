@@ -117,7 +117,7 @@ public actor SongStore {
     // One that is still read stays readable: it is the same file under another name.
     guard (try? FileManager.default.replaceItemAt(file, withItemAt: fetched)) != nil else { return nil }
     touch(file)
-    trim(keeping: file)
+    Self.trim(folder, mostSongs: mostSongs, mostBytes: mostBytes)
     return file
   }
 
@@ -152,12 +152,17 @@ public actor SongStore {
     isTidied = true
     if openings.isEmpty { try? FileManager.default.removeItem(at: partial) }
   }
+}
 
-  private func trim(keeping newest: URL) {
+extension SongStore {
+  /// Deletes the songs of a folder that were used longest ago, until the rest fits.
+  static func trim(_ folder: URL, mostSongs: Int, mostBytes: Int) {
     let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
     let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
     let songs = files.compactMap { file -> (file: URL, date: Date, size: Int)? in
-      guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
+      guard file.pathExtension != "part", let values = try? file.resourceValues(forKeys: keys),
+        values.isRegularFile == true
+      else { return nil }
       return (file, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0)
     }.sorted { $0.date > $1.date }
     var bytes = 0
