@@ -22,12 +22,15 @@ final class ApiServer: Sendable {
     var type = "application/json"
     var headers: [String: String] = [:]
     var body = Data()
+    /// Leaves whoever asked waiting.
+    var isNever = false
 
     static func json(_ text: String) -> Answer { Answer(body: Data(text.utf8)) }
     static func status(_ status: Int) -> Answer { Answer(status: status) }
   }
 
   private let asked = Mutex<[Request]>([])
+  private let asleep = Mutex<[NWConnection]>([])
   private let answer: Mutex<@Sendable (Request) -> Answer>
   private let listener: NWListener
   private let queue = DispatchQueue(label: "api server")
@@ -45,7 +48,10 @@ final class ApiServer: Sendable {
     while listener.port == nil || listener.port == .any { try await Task.sleep(for: .milliseconds(2)) }
   }
 
-  deinit { listener.cancel() }
+  deinit {
+    listener.cancel()
+    asleep.withLock { $0.forEach { $0.cancel() } }
+  }
 
   var address: String { "http://127.0.0.1:\(listener.port!.rawValue)" }
   var requests: [Request] { asked.withLock { $0 } }
@@ -82,6 +88,7 @@ final class ApiServer: Sendable {
       body: body)
     asked.withLock { $0.append(request) }
     var answer = answer.withLock { $0 }(request)
+    if answer.isNever { return asleep.withLock { $0.append(connection) } }
     if answer.type.hasPrefix("audio/"), let range = headers["range"] {
       let ends = range.split(separator: "=")[1].split(separator: "-").compactMap { Int($0) }, size = answer.body.count
       let part = ends[0]..<min(size, ends[1] + 1)

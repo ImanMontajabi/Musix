@@ -59,6 +59,8 @@ public actor TelegramLink {
   private var watchdog: Task<Void, Never>?
   private var closing: Task<Void, Never>?
   private var holders = 0
+  /// The helper has been told to leave, which takes it a moment. Nothing it is asked now would be answered.
+  private var isLeaving = false
   private var crashes = 0
   private var lastNumber = 0
   private var replies: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
@@ -90,6 +92,11 @@ public actor TelegramLink {
     holders += 1
     closing?.cancel()
     closing = nil
+    if isLeaving {
+      // One that is not even up has not been told yet, and can stay. After the other, the next one starts.
+      if child == nil { isLeaving = false }
+      change(.starting)
+    }
     start()
   }
 
@@ -98,14 +105,20 @@ public actor TelegramLink {
     guard holders == 0, running != nil else { return }
     closing = Task {
       try? await Task.sleep(for: linger)
-      if !Task.isCancelled, holders == 0 { child?.close() }
+      if !Task.isCancelled, holders == 0 { leave() }
     }
+  }
+
+  private func leave(within seconds: Double = 2) {
+    isLeaving = true
+    change(holders > 0 ? .starting : .closed)
+    child?.close(within: seconds)
   }
 
   /// Tries again after it could not reach Telegram.
   func retry() {
     crashes = 0
-    if let child { child.close(within: 0) } else { start() }
+    if running != nil { leave(within: 0) } else { start() }
   }
 
   private func start() {
@@ -121,6 +134,7 @@ public actor TelegramLink {
 
   private func listen(to child: LineChild) async {
     self.child = child
+    if isLeaving { child.close() }
     watchdog = Task {
       try? await Task.sleep(for: patience)
       if !Task.isCancelled, state == .starting { child.stop() }
@@ -137,6 +151,16 @@ public actor TelegramLink {
     replies = [:]
     open.forEach { $0.resume(throwing: TelegramError.noReply) }
     running = nil
+    if isLeaving {
+      isLeaving = false
+      if holders > 0 {
+        start()
+      } else {
+        change(.closed)
+        settle(throwing: TelegramError.noReply)
+      }
+      return
+    }
     // One that said why it leaves would only say it again.
     if case .offline = state {
       settle(throwing: TelegramError.noReply)
@@ -168,7 +192,7 @@ public actor TelegramLink {
     whenSent: (@Sendable () -> Void)? = nil
   ) async throws -> JSONValue {
     guard environment != nil else { throw TelegramError.unavailable }
-    guard child != nil else { throw TelegramError.noReply }
+    guard child != nil, !isLeaving else { throw TelegramError.noReply }
     let number = nextNumber()
     var request = fields
     request["cmd"] = .string(command)
@@ -228,7 +252,7 @@ public actor TelegramLink {
       return
     }
     if event == "state" {
-      if let new = Self.state(message) { change(new) }
+      if !isLeaving, let new = Self.state(message) { change(new) }
     } else if let job = message["job"]?.count {
       listeners[job]?(event, message)
     }

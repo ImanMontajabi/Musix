@@ -150,4 +150,36 @@ extension TelegramLink {
     await #expect(throws: CancellationError.self) { try await sync.value }
     #expect(.now - asked < .seconds(5))
   }
+
+  /// It is told to leave after a while without work, and takes a moment over it.
+  @Test(arguments: [0, 20, 60, 120, 200]) func whoeverComesWhileItLeavesIsServed(after wait: Int) async throws {
+    let setup = try TelegramSetup(signedIn: true), link = setup.link(linger: .milliseconds(1))
+    for _ in 0..<3 {
+      await link.hold()
+      try await link.whenReady()
+      let reply = try await link.ask("dialogs")
+      #expect(reply["dialogs"]?.array.count == 4)
+      await link.release()
+      try await Task.sleep(for: .milliseconds(wait))
+    }
+    #expect(await link.reaches { $0 == .closed })
+  }
+
+  @Test func nobodyKeepsAHelperThatWasGivenUpBeforeItWasUp() async throws {
+    let setup = try TelegramSetup(signedIn: true), link = setup.link(linger: .zero)
+    await link.hold()
+    await link.release()
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(await link.reaches { $0 == .closed })
+  }
+
+  @Test func tryingAgainStartsAnother() async throws {
+    let setup = try TelegramSetup(signedIn: true), link = setup.link(mode: "offline")
+    await link.hold()
+    #expect(await link.reaches { $0 == .offline("No connection") })
+    try Data().write(to: setup.folder.appending(path: "online"))
+    await link.retry()
+    #expect(await link.reaches { if case .ready = $0 { true } else { false } })
+    await link.release()
+  }
 }

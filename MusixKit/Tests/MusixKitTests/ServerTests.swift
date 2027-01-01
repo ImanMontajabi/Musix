@@ -308,10 +308,7 @@ struct ServerTests {
     let setup = Setup(), server = try await ApiServer(Fake.jellyfin), servers = setup.servers
     try await servers.signIn(to: .jellyfin, address: server.address, username: "ada", password: "right")
     let track = try #require(try await servers.browse(.favourites, on: servers.accounts[0].id).items.first?.track)
-    server.change { _ in
-      Thread.sleep(forTimeInterval: 15)
-      return .status(204)
-    }
+    server.change { _ in .init(isNever: true) }
     for _ in 0..<5 { servers.report(.started, of: track) }
     let began = ContinuousClock.now
     await servers.finishReports()
