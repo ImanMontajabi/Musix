@@ -23,8 +23,46 @@ public struct Tempo: Sendable, Equatable {
 /// what it gives out, so a pause would play on, a seek would start with silence, and the player's time would not be
 /// the song's. Here it can read ahead as it likes.
 final class TempoStage {
+  /// What the unit reads from. A player node instead is given its buffers by way of another thread, and on a busy Mac
+  /// the rendering can be there first and find silence.
+  ///
+  /// Unchecked, because the one thread that calls `read` also runs the block: that is what rendering offline does.
+  private final class Feed: @unchecked Sendable {
+    private var buffers: [AVAudioPCMBuffer] = []
+    /// Frames already taken from the first of them.
+    private var taken = 0
+
+    func add(_ buffer: AVAudioPCMBuffer) { buffers.append(buffer) }
+
+    /// False when there was nothing left, and all of it is silence.
+    func fill(_ output: UnsafeMutablePointer<AudioBufferList>, frames: Int) -> Bool {
+      let channels = UnsafeMutableAudioBufferListPointer(output)
+      var done = 0
+      while done < frames, let buffer = buffers.first {
+        let count = min(frames - done, Int(buffer.frameLength) - taken)
+        for (index, channel) in channels.enumerated() {
+          guard let to = channel.mData?.assumingMemoryBound(to: Float.self), let from = buffer.floatChannelData else {
+            continue
+          }
+          (to + done).update(from: from[index] + taken, count: count)
+        }
+        done += count
+        taken += count
+        if taken == Int(buffer.frameLength) {
+          buffers.removeFirst()
+          taken = 0
+        }
+      }
+      for channel in channels {
+        guard let to = channel.mData?.assumingMemoryBound(to: Float.self) else { continue }
+        (to + done).update(repeating: 0, count: frames - done)
+      }
+      return done > 0
+    }
+  }
+
   private let engine = AVAudioEngine()
-  private let player = AVAudioPlayerNode()
+  private let feed = Feed()
   private let unit = AVAudioUnitTimePitch()
   private let format: AVAudioFormat
   private let speed: Double
@@ -41,17 +79,20 @@ final class TempoStage {
     unit.rate = Float(tempo.speed)
     unit.pitch = Float(tempo.pitch)
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: Self.most)
-    engine.attach(player)
+    let feed = feed
+    let source = AVAudioSourceNode(format: format) { isSilence, _, frames, output in
+      isSilence.pointee = ObjCBool(!feed.fill(output, frames: Int(frames)))
+      return noErr
+    }
+    engine.attach(source)
     engine.attach(unit)
-    try engine.connectNode(player, to: unit, format: format)
+    try engine.connectNode(source, to: unit, format: format)
     try engine.connectNode(unit, to: engine.mainMixerNode, format: format)
     latency = AVAudioFrameCount((unit.latency * format.sampleRate).rounded())
     try engine.start()
-    try player.playAudio()
   }
 
   deinit {
-    player.stop()
     engine.stop()
   }
 
@@ -68,7 +109,7 @@ final class TempoStage {
           isSourceAtEnd = true
           break
         }
-        player.scheduleBuffer(input, at: nil, options: [], completionHandler: nil)
+        feed.add(input)
         taken += AVAudioFramePosition(input.frameLength)
       }
       var count = min(Self.most, latency > 0 ? latency : frames - output.frameLength)

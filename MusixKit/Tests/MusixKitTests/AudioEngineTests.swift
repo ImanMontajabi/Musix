@@ -118,9 +118,12 @@ struct AudioEngineTests {
     let sounds = try Sounds(), (engine, _) = try engine()
     let whole = Sounds.noise(4, seed: 19), cut = 100_003
     try await engine.load(try sounds.song([Array(whole[..<cut]), Array(whole[..<cut])]))
-    let before = try await engine.render(cut - 2000)
+    let before = try await engine.render(cut - 12_000)
     await engine.setNext(try sounds.song([Array(whole[cut...]), Array(whole[cut...])]))
-    let after = try await engine.render(whole.count - cut + 2000)
+    // A player is given its buffers by way of another thread. Playing leaves it a quarter of a second here; rendering
+    // offline would leave it none.
+    try await Task.sleep(for: .milliseconds(200))
+    let after = try await engine.render(whole.count - cut + 12_000)
     #expect(difference(before[0] + after[0], whole) < exact)
   }
 
