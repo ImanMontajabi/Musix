@@ -1,9 +1,9 @@
 name: Set up the macOS build
-description: The pinned Xcode, XcodeGen and, for packaging, create-dmg.
+description: The pinned Xcode, XcodeGen and, for packaging, create-dmg and an ffmpeg to make test fixtures with.
 
 inputs:
   dmg:
-    description: Also install create-dmg for packaging.
+    description: Also install what packaging and the helper tests need.
     default: "false"
 
 runs:
@@ -34,4 +34,4 @@ runs:
         DMG: ${{ inputs.dmg }}
       run: |
         brew install xcodegen
-        if [ "$DMG" = true ]; then brew install create-dmg; fi
+        if [ "$DMG" = true ]; then brew install create-dmg ffmpeg; fi

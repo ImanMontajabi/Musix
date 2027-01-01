@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Swift app's Release Musix.app for Apple Silicon (ad-hoc signed), stamped with the version from the root
 # Version file. The CI, nightly and release workflows and local release builds all use it. (The C++/Qt app is
-# packaged by package-dmg.sh.)
+# packaged by package-dmg.sh.) The first run downloads Python and builds ffmpeg (scripts/fetch-payload.sh).
 #
 #   scripts/build-release.sh <out-dir> [build-number]
 #
@@ -27,6 +27,10 @@ xcodebuild -project Musix.xcodeproj -scheme Musix -configuration Release -derive
 app="$out/Musix.app"
 rm -rf "$app"
 ditto "$derived/Build/Products/Release/Musix.app" "$app"
+# The Python helpers and what they run on, then the signature over all of it.
+scripts/bundle-payload.sh "$app"
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
 codesign --verify --deep --strict "$app"
 info() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
 binary="$app/Contents/MacOS/$(info CFBundleExecutable)"

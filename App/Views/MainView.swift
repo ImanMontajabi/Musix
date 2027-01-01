@@ -2,12 +2,13 @@ import SwiftUI
 
 struct MainView: View {
   let navigation: Navigation
+  let search: SearchModel
 
   var body: some View {
     NavigationSplitView {
       Sidebar(navigation: navigation)
     } detail: {
-      DestinationView(destination: navigation.destination)
+      DestinationView(destination: navigation.destination, search: search)
     }
     .frame(minWidth: 720, minHeight: 480)
   }
@@ -41,5 +42,5 @@ private struct SidebarRow: View {
 }
 
 #Preview {
-  MainView(navigation: Navigation())
+  MainView(navigation: Navigation(), search: SearchModel { _, _ in [] })
 }

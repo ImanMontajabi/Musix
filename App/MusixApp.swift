@@ -3,24 +3,23 @@ import SwiftUI
 
 @main
 struct MusixApp: App {
-  private let launch: Launch
-  @State private var navigation = Navigation()
+  @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+  private let model: AppModel
 
   init() {
-    launch = Self.settleLaunch()
+    model = AppModel(launch: Self.settleLaunch())
+    delegate.model = model
   }
 
   var body: some Scene {
     // One window, not a WindowGroup: there is one player.
     Window("Musix", id: "main") {
-      MainView(navigation: navigation)
-        .task {
-          if launch.isSmokeTest { await SmokeTest(navigation: navigation).run() }
-        }
+      MainView(navigation: model.navigation, search: model.search)
+        .asyncImageURLSession(model.images)
     }
     .defaultSize(width: 1180, height: 800)
     // A test run neither reopens the user's windows nor leaves its own behind.
-    .restorationBehavior(launch.profile.isIsolated ? .disabled : .automatic)
+    .restorationBehavior(model.launch.profile.isIsolated ? .disabled : .automatic)
   }
 
   /// Decides which profile this run may use, and ends the process if it may use none.
@@ -44,4 +43,23 @@ struct MusixApp: App {
       exit(2)
     }
   }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  var model: AppModel?
+
+  // Here and not in the window's own task: a window that never opens is one of the things the smoke test looks for.
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    guard let model, !model.launch.isTestHost else { return }
+    Task {
+      if model.launch.isSmokeTest {
+        await SmokeTest(model: model).run()
+      } else {
+        await model.helpers.prepare(updatingResolver: true)
+      }
+    }
+  }
+
+  // The helpers have sessions of their own, so nothing else ends them.
+  func applicationWillTerminate(_ notification: Notification) { model?.helpers.stopAll() }
 }

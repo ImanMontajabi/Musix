@@ -35,14 +35,9 @@ GitHub rulesets protect `main`, `swift` and `release`: changes come through a pu
 - **Pull request:** push the branch and open it with `gh pr create --base swift`, filling in `.github/pull_request_template.md`. Merge only when CI is green.
 - **Releases:** a merge into `swift` publishes a public nightly pre-release once `project.yml` exists and the repository variable `PUBLISH_NIGHTLIES` is `true` (once the user approves Checkpoint 1). A stable release is a PR into `release`, merged with a merge commit: the release workflow publishes `v<Version>` when `Version` is higher than the last stable tag, then opens a PR into `main` that compiles the fragments into `CHANGELOG.md` and bumps `Version`. Merging into `release` publishes a release: only the user does it.
 
-### TODO, right after `project.yml` lands on `swift`: make CI required
+### Required checks
 
-The rulesets require no status checks yet, so that nothing deadlocks while there is no Swift app. That also means GitHub lets a red PR merge, as happened with ImanMontajabi/Rat#74. As soon as the PR that adds `project.yml` has merged and `ci.yml` has passed with real builds, and before Phase 1.2 starts, add these required checks (source: GitHub Actions) to **Protect swift** and **Protect release**, then delete this section:
-
-- `Build and test` and `Release build and DMG` (`ci.yml`)
-- `Changelog and version` (`changelog.yml`)
-
-Never require `UI tests (informational)`, or `Security audit`: it only runs for some paths, and a required check that does not run blocks the merge for good.
+**Protect swift** and **Protect release** require `Build and test` and `Release build and DMG` (`ci.yml`) and `Changelog and version` (`changelog.yml`), from GitHub Actions. Renaming one of those jobs blocks every merge until the rulesets name it too. Never require `UI tests (informational)`, or `Security audit`: it only runs for some paths, and a required check that does not run blocks the merge for good.
 
 ### When the rewrite is ready to replace the C++/Qt app
 
@@ -113,7 +108,11 @@ Every checkpoint handoff must contain:
 - Sources: `App/`, `AppTests/`, `UITests/` and the Swift package `MusixKit/`. Any other top-level path needs a line in `.gitignore`, which lists what may be committed.
 - Scheme `Musix` builds the app and runs `MusixTests`. Scheme `MusixUITests` runs the UI tests in configuration `UITest`, a debug build with bundle id `com.imanmontajabi.MusixPlayer.uitest`, so the user's Musix is never quit and its settings are separate.
 - The app's bundle id is `com.imanmontajabi.MusixPlayer` and its folders are `Musix` in Application Support and Caches. `com.imanmontajabi.Musix` belongs to 0.19.x (and to the sandbox container of an older prototype): never use it here, and never run `defaults` on it.
-- `Musix --smoke-test` goes through the running app and exits 0 only if everything worked; it refuses to run without `MUSIX_PROFILE`. CI runs it on the packaged app. Extend it with every feature that can be exercised without input.
+- `Musix --smoke-test` goes through the running app and exits 0 only if everything worked; it refuses to run without `MUSIX_PROFILE`. Run it with `scripts/smoke-test.sh <Musix.app>`, which CI does on the packaged app: it starts the app through LaunchServices, as Finder does. Started straight from a shell while another app is active, SwiftUI opens no window. Extend it with every feature that can be exercised without input.
+- `--smoke-search=<words>` adds one real YouTube Music search to it; CI never passes it. Write options as one argument: AppKit takes a loose word for a file to open and then opens no window.
+- **Helpers:** `HelperBridge` is the only way to `helper/*.py`, and `HelperEnvironment` the only place that builds their environment: it inherits nothing, and carries `NetworkSettings` (the proxy hook). `ChildProcess` runs each in a session of its own and kills the whole group on cancel or timeout. `PythonRuntime` copies the bundled runtime to `<data>/runtime`, and builds every update beside it, swapping it in only once it works and no helper is running.
+- **Payload:** `scripts/fetch-payload.sh` makes the Python runtime and ffmpeg in `.build/payload` (about a minute from nothing; only that script writes there) and `scripts/bundle-payload.sh` puts them, the helpers and the license texts into the app. An app built by Xcode alone has none of it, and search says so.
+- `scripts/test-helpers.sh` runs the helpers' Python tests on the Python and ffmpeg that ship. `scripts/test.sh` uses whatever the Mac has, which hid that 0.19.x's ffmpeg cannot read PNG covers.
 - An isolated run still keeps window and sidebar sizes in the bundle id's own preferences, which AppKit writes; everything else goes under `MUSIX_PROFILE`.
 - The Swift app honours `MUSIX_PROFILE` as the C++/Qt app does, and a test build without it refuses to start. UI tests get it in their environment from `scripts/test-ui.sh` and pass it to the app they launch, with `-ApplePersistenceIgnoreState YES`.
 - Snapshot goldens (`AppTests/SnapshotTests.swift`) depend on the display and Xcode: they are skipped when `MUSIX_SKIP_GOLDENS=1`, which CI sets, and compared locally by `scripts/test-ui.sh`.

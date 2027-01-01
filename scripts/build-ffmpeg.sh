@@ -2,7 +2,7 @@
 # Minimal, pure-LGPL, arm64 static ffmpeg/ffprobe for bundling.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-here="$root/build-packaging"
+here="${MUSIX_PAYLOAD_DIR:-$root/build-packaging}"
 mkdir -p "$here"
 ver="${FFMPEG_VERSION:-7.1}"
 # The same floor as the app. Without it the compiler targets the build
@@ -14,8 +14,10 @@ export MACOSX_DEPLOYMENT_TARGET="$target"
 # which the app reads to analyse songs ahead of playback. 4: the mp4 muxer,
 # which rewrites YouTube's fragmented audio as an ordinary file the Mac's
 # player measures correctly.
-features=4
-stamp="$target features-$features"
+features=5
+# The compiler is part of it: a cache kept across an Xcode update once held
+# parts built by both, and a warm build then differed from a cold one.
+stamp="$target features-$features $(xcrun clang --version | head -1)"
 if [ "${1:-}" = "--stamp" ]; then echo "$stamp"; exit 0; fi
 src="$here/ffmpeg-$ver"
 out="$here/ffmpeg-out"
@@ -40,6 +42,7 @@ fi
   --extra-ldflags="-mmacosx-version-min=$target" \
   --disable-gpl --disable-nonfree --disable-autodetect \
   --disable-doc --disable-debug --enable-small \
+  --enable-zlib \
   --disable-shared --enable-static \
   --disable-ffplay --disable-avdevice --disable-postproc \
   --disable-devices --disable-hwaccels --disable-bsfs \
@@ -53,11 +56,14 @@ make -j"$(sysctl -n hw.ncpu)"
 make install
 # configure accepts a component name it does not know without complaint, so
 # what the app relies on is checked in the result rather than in the flags.
-"$out/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q " pcm_f32le " ||
+# PNG needs zlib, and --disable-autodetect leaves that out without a word: 0.19.x shipped unable to read PNG covers.
+grep -q " png " <<< "$("$out/bin/ffmpeg" -hide_banner -decoders 2>/dev/null)" ||
+  { echo "ffmpeg cannot read PNG" >&2; exit 1; }
+grep -q " pcm_f32le " <<< "$("$out/bin/ffmpeg" -hide_banner -encoders 2>/dev/null)" ||
   { echo "ffmpeg was built without the pcm_f32le encoder" >&2; exit 1; }
-"$out/bin/ffmpeg" -hide_banner -muxers 2>/dev/null | grep -q " f32le " ||
+grep -q " f32le " <<< "$("$out/bin/ffmpeg" -hide_banner -muxers 2>/dev/null)" ||
   { echo "ffmpeg was built without the f32le muxer" >&2; exit 1; }
-"$out/bin/ffmpeg" -hide_banner -muxers 2>/dev/null | grep -q " mp4 " ||
+grep -q " mp4 " <<< "$("$out/bin/ffmpeg" -hide_banner -muxers 2>/dev/null)" ||
   { echo "ffmpeg was built without the mp4 muxer" >&2; exit 1; }
 echo "$stamp" > "$out/.musix-target"
 ls -lh "$out/bin/"

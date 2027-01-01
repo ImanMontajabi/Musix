@@ -27,4 +27,18 @@ final class MusixUITests: XCTestCase {
         "\(page) did not open")
     }
   }
+
+  /// This build carries no helpers, so the search is answered without the network: by saying so.
+  @MainActor
+  func testSearchingWithoutTheHelpersSaysSo() throws {
+    let app = try launchApp()
+    let row = app.descendants(matching: .any)["sidebar.search"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.click()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5), "no search field")
+    field.click()
+    field.typeText("feather\r")
+    XCTAssertTrue(app.staticTexts["This build of Musix has no YouTube support."].waitForExistence(timeout: 10))
+  }
 }
