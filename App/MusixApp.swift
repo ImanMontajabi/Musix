@@ -27,7 +27,7 @@ struct MusixApp: App {
     .commands { PlaybackCommands(player: model.player, navigation: model.navigation) }
 
     SwiftUI.Settings {
-      SettingsView()
+      SettingsView(navigation: model.navigation)
         .environment(model.player)
         .environment(model.library)
         .environment(model.folders)

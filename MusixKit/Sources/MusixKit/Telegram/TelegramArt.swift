@@ -13,8 +13,8 @@ actor TelegramArt {
   private let mostFiles: Int
   private let mostBytes: Int
   /// Songs with no picture anywhere, oldest first. Asking again would be for nothing.
-  private var without: [Track.ID]
-  private var isWithout: Set<Track.ID>
+  private var without: [Track.ID] = []
+  private var isWithout: Set<Track.ID> = []
   /// Tried in this run, and not worth another try before the next.
   private var failed: Set<String> = []
   private var last: Task<Void, Never>?
@@ -25,6 +25,9 @@ actor TelegramArt {
     self.mostBytes = mostBytes
     files = TelegramFiles(folder: profile.data.appending(path: "telegram", directoryHint: .isDirectory))
     folder = profile.cache.appending(path: "telegram-art", directoryHint: .isDirectory)
+  }
+
+  func load() {
     without = files.read([Track.ID].self, "noart.json") ?? []
     isWithout = Set(without)
   }

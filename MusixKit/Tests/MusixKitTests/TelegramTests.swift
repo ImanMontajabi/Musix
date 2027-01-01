@@ -9,10 +9,12 @@ import Testing
 }
 
 @MainActor @Suite(.timeLimit(.minutes(2))) struct TelegramTests {
-  private func make(_ setup: TelegramSetup, _ shelf: FakeShelf, mode: String = "") -> Telegram {
-    Telegram(
+  private func make(_ setup: TelegramSetup, _ shelf: FakeShelf, mode: String = "") async -> Telegram {
+    let telegram = Telegram(
       link: setup.link(mode: mode), profile: setup.profile,
       shelf: .init { body in shelf.isOpen ? body(&shelf.library) : nil })
+    await telegram.start()
+    return telegram
   }
   private func until(_ condition: () -> Bool) async -> Bool {
     for _ in 0..<2000 {
@@ -35,7 +37,7 @@ import Testing
   }
 
   @Test func chatsTopicsAndPublicChannelsAreFound() async throws {
-    let setup = try TelegramSetup(signedIn: true), telegram = make(setup, FakeShelf())
+    let setup = try TelegramSetup(signedIn: true), telegram = await make(setup, FakeShelf())
     let chats = try await telegram.chats()
     #expect(chats.map(\.id) == ["4242", "-1001", "-1002", "-1003"])
     #expect(chats.map(\.kind) == [.saved, .channel, .group, .forum])
@@ -47,7 +49,7 @@ import Testing
   }
 
   @Test func aSourceBecomesAPlaylistAndARefreshAddsWhatIsNew() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(news)
     telegram.add(news)
     #expect(telegram.sources.count == 1)
@@ -73,11 +75,11 @@ import Testing
     #expect(telegram.sources[0].mark == 1252)
     #expect(syncs(setup) == ["-1001 0", "-1001 1249"])
     // Another start of the app knows all of it.
-    #expect(make(setup, shelf).sources == telegram.sources)
+    #expect(await make(setup, shelf).sources == telegram.sources)
   }
 
   @Test func onlyAFullSyncNoticesWhatIsGoneAndItLeavesKeptSongs() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(friends)
     #expect(await until { telegram.sources[0].lastSync != nil })
     var gone = shelf.library.playlists[0].tracks[0], kept = gone
@@ -88,8 +90,7 @@ import Testing
     TelegramFiles(folder: setup.folder).write(["tg_kept": JSONValue.object([:])], "offline.json")
     let folder = setup.profile.data.appending(path: "telegram-offline")
     try Data("song".utf8).write(to: folder.appending(path: "tg_kept.mp3"))
-    let later = make(setup, shelf)
-    await later.start()
+    let later = await make(setup, shelf)
     later.refresh(later.sources[0])
     #expect(await until { later.activities.isEmpty && syncs(setup).count == 2 })
     #expect(shelf.library.playlists[0].tracks.count == 6)
@@ -101,7 +102,7 @@ import Testing
   }
 
   @Test func aDeletedPlaylistComesBackWhole() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(friends)
     #expect(await until { telegram.sources[0].lastSync != nil })
     shelf.library.playlists = []
@@ -110,8 +111,27 @@ import Testing
     #expect(syncs(setup) == ["-1002 0", "-1002 1003", "-1002 0"])
   }
 
+  @Test func whatAnImportBringsIsTakenUpAndNotWrittenOver() async throws {
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf()
+    let telegram = Telegram(
+      link: setup.link(), profile: setup.profile, shelf: .init { body in body(&shelf.library) })
+    // The import comes after the app has made everything, and before it starts.
+    let files = TelegramFiles(folder: setup.folder)
+    files.save([friends])
+    files.write(["tg_kept": JSONValue.object(["remoteId": .string("-1002:1")])], "offline.json")
+    try Data("song".utf8).write(to: setup.profile.data.appending(path: "telegram-offline/tg_kept.mp3"))
+    await telegram.start()
+    #expect(telegram.sources.map(\.key) == ["-1002"] && telegram.offline == ["tg_kept": .ready])
+    telegram.refresh(friends)
+    #expect(await until { shelf.library.playlists.first?.tracks.count == 4 })
+    let track = shelf.library.playlists[0].tracks[0]
+    await telegram.keepOffline([track])
+    #expect(await until { telegram.offline == ["tg_kept": .ready, track.id: .ready] })
+    #expect(files.read([String: JSONValue].self, "offline.json")?.count == 2)
+  }
+
   @Test func aTopicIsASourceOfItsOwn() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(TelegramSource(chat: forum, topic: .init(id: "11", title: "Jazz")))
     telegram.add(TelegramSource(chat: forum))
     #expect(await until { telegram.sources.allSatisfy { $0.lastSync != nil } })
@@ -128,7 +148,7 @@ import Testing
   }
 
   @Test func theSongsOnTheScreenGetTheirCovers() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(friends)
     #expect(await until { telegram.sources[0].lastSync != nil })
     // The scripted account has one for the first and the third song, and no photo of this chat.
@@ -144,7 +164,7 @@ import Testing
     }
     #expect(asked() == 4)
     // Neither those it has nor those without one are asked for again, in another run either.
-    let again = make(setup, shelf)
+    let again = await make(setup, shelf)
     for track in shelf.library.playlists[0].tracks { await again.findCover(of: track) }
     #expect(asked() == 4)
     await telegram.clearCache()
@@ -152,7 +172,7 @@ import Testing
   }
 
   @Test func aCoverOutOfSightIsNotFetched() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(friends)
     #expect(await until { telegram.sources[0].lastSync != nil })
     let tracks = shelf.library.playlists[0].tracks
@@ -165,7 +185,7 @@ import Testing
   }
 
   @Test func signingOutLeavesNothingOfTheAccountBehind() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(friends)
     #expect(await until { telegram.sources[0].lastSync != nil })
     let track = shelf.library.playlists[0].tracks[0]
@@ -180,7 +200,7 @@ import Testing
   }
 
   @Test func aLongPauseEndsTheSyncButKeepsWhatCame() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf, mode: "flood")
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf, mode: "flood")
     telegram.add(news)
     #expect(await until { if case .failed = telegram.activities["-1001"] { true } else { false } })
     #expect(shelf.library.playlists.first?.tracks.count == 100)
@@ -188,7 +208,7 @@ import Testing
   }
 
   @Test func aRefreshCanBeCancelledAndStartedAgain() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf, mode: "slow")
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf, mode: "slow")
     telegram.add(news)
     #expect(await until { if case .syncing(let found) = telegram.activities["-1001"] { found == 100 } else { false } })
     telegram.cancelRefresh(news)
@@ -201,14 +221,14 @@ import Testing
   }
 
   @Test func withoutASessionARefreshSaysSo() async throws {
-    let setup = try TelegramSetup(), telegram = make(setup, FakeShelf())
+    let setup = try TelegramSetup(), telegram = await make(setup, FakeShelf())
     telegram.add(news)
     #expect(await until { telegram.activities["-1001"] == .failed(.signedOut) })
     #expect(await until { telegram.state == .closed })
   }
 
   @Test func whatAFileSaysFillsTheGapsAndSurvivesARefresh() async throws {
-    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = make(setup, shelf)
+    let setup = try TelegramSetup(signedIn: true), shelf = FakeShelf(), telegram = await make(setup, shelf)
     telegram.add(TelegramSource(chat: .init(id: "4242", title: "Saved Messages", kind: .saved, username: "")))
     #expect(await until { telegram.sources[0].lastSync != nil })
     let plain = shelf.library.playlists[0].tracks[2], known = shelf.library.playlists[0].tracks[0]

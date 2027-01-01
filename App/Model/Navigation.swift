@@ -56,6 +56,8 @@ enum Route: Hashable {
   case catalogue(CatalogueItem)
 }
 
+enum SettingsTab: String { case playback, folders, telegram }
+
 /// Where the main window is.
 @MainActor @Observable
 final class Navigation {
@@ -68,6 +70,14 @@ final class Navigation {
     }
   }
   private(set) var destination: Destination = .home
+  var settingsTab = SettingsTab.playback
+  /// Raised to have the settings window opened, which only a view can do.
+  private(set) var settingsRequests = 0
+
+  func openSettings(at tab: SettingsTab) {
+    settingsTab = tab
+    settingsRequests += 1
+  }
   /// What has been opened on top of it.
   var path: [Route] = []
   var showsQueue = false

@@ -2,11 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+  @Bindable var navigation: Navigation
+
   var body: some View {
-    TabView {
-      Tab("Playback", systemImage: "play.circle") { PlaybackSettings() }
-      Tab("Music Folders", systemImage: "folder") { FolderSettings() }
-      Tab("Telegram", systemImage: "paperplane") { TelegramSettings() }
+    TabView(selection: $navigation.settingsTab) {
+      Tab("Playback", systemImage: "play.circle", value: .playback) { PlaybackSettings() }
+      Tab("Music Folders", systemImage: "folder", value: .folders) { FolderSettings() }
+      Tab("Telegram", systemImage: "paperplane", value: .telegram) { TelegramSettings() }
     }
     .frame(width: 560, height: 440)
   }

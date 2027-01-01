@@ -6,8 +6,20 @@ struct TelegramPlaylistControls: View {
   let playlist: Library.Playlist
 
   @Environment(Telegram.self) private var telegram
+  @Environment(Navigation.self) private var navigation
 
   var body: some View {
+    if telegram.account == nil {
+      HStack(spacing: 12) {
+        Button("Sign In…") { navigation.openSettings(at: .telegram) }.buttonStyle(.bordered)
+        Text("Sign in to Telegram to play and refresh these songs.").foregroundStyle(.secondary)
+      }
+    } else {
+      controls
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
     let source = telegram.sources.first { $0.key == playlist.telegramKey }
     let kept = playlist.tracks.count { telegram.offline[$0.id] != nil }
     HStack(spacing: 12) {
@@ -27,6 +39,7 @@ struct TelegramPlaylistControls: View {
           Button("Remove Offline Songs", role: .destructive) { Task { await telegram.stopKeeping(playlist.tracks) } }
         }
       }
+      .menuStyle(.button)
       .menuIndicator(.hidden)
       .fixedSize()
       VStack(alignment: .leading) {

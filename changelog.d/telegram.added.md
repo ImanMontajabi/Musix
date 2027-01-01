@@ -1,0 +1,1 @@
+Telegram: sign in under Settings, choose chats, forum topics or public channels, and each becomes a playlist that Refresh keeps up to date. Songs start playing while they download, covers load as you scroll, and songs or whole playlists can be kept offline.

@@ -66,7 +66,7 @@ public actor TelegramSongs {
   private var streams: [Track.ID: Weak] = [:]
 
   /// Every song to be kept, as 0.19.x describes them.
-  private var pins: [Track.ID: JSONValue]
+  private var pins: [Track.ID: JSONValue] = [:]
   private var queue: [Track.ID] = []
   private var failed: Set<Track.ID> = []
   private var active: Track.ID?
@@ -92,7 +92,6 @@ public actor TelegramSongs {
     configuration.connectionProxyDictionary = [:]
     configuration.urlCache = nil
     session = URLSession(configuration: configuration)
-    pins = files.read([Track.ID: JSONValue].self, "offline.json") ?? [:]
     (events, coming) = AsyncStream.makeStream()
     for folder in [cache, kept] {
       try? FileManager.default.createDirectory(
@@ -231,6 +230,8 @@ public actor TelegramSongs {
         there.contains(id) ? .ready : active == id ? .downloading : failed.contains(id) ? .failed : .queued
     }
   }
+
+  func load() { pins = files.read([Track.ID: JSONValue].self, "offline.json") ?? [:] }
 
   /// Takes up what last time left undone, and says what there is.
   func resume() {

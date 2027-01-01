@@ -137,6 +137,7 @@ private func song(_ message: Int) -> Track {
     #expect(names(kept(setup)).count == 3)
     for track in tracks { #expect(songs.file(of: track.id) != nil) }
     let again = TelegramSongs(setup, setup.link())
+    await again.load()
     #expect(await again.keeping.values.allSatisfy { $0 == .ready })
     await songs.stopKeeping([tracks[0].id])
     #expect(songs.file(of: tracks[0].id) == nil)
@@ -193,6 +194,7 @@ private func song(_ message: Int) -> Track {
     ])
     TelegramFiles(folder: setup.folder).write([track.id: row], "offline.json")
     let songs = TelegramSongs(setup, setup.link()), heard = Heard(songs)
+    await songs.load()
     await songs.resume()
     #expect(await until { heard.offline == [track.id: .ready] })
     #expect(heard.arrived == [track.id])

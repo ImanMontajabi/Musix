@@ -69,7 +69,7 @@ public final class Telegram {
   @ObservationIgnored private var syncs: [TelegramSource.ID: Task<Void, Never>] = [:]
   /// One after the other: Telegram is quick to ask for a pause.
   @ObservationIgnored private var lastSync: Task<Void, Never>?
-  @ObservationIgnored private var tags: [Track.ID: TelegramTags]
+  @ObservationIgnored private var tags: [Track.ID: TelegramTags] = [:]
   @ObservationIgnored private var listening: [Task<Void, Never>] = []
   /// Covers that have come and are not in the library yet: they come by the screenful.
   @ObservationIgnored private var covers: [Track.ID: URL] = [:]
@@ -88,9 +88,6 @@ public final class Telegram {
     files = TelegramFiles(folder: profile.data.appending(path: "telegram", directoryHint: .isDirectory))
     art = TelegramArt(link: link, profile: profile)
     songs = TelegramSongs(link: link, art: art, profile: profile)
-    account = files.account()
-    sources = files.sources()
-    tags = files.tags()
     listening = [
       Task { [weak self, states = link.states] in
         for await state in states { self?.changed(to: state) }
@@ -141,8 +138,14 @@ public final class Telegram {
     shelf.forgetArtwork()
   }
 
-  /// Once the library is open.
+  /// Takes up where the last run left off. After the library has been opened: an import brings these files along, and
+  /// whatever was written before it would be written over them.
   public func start() async {
+    account = files.account()
+    sources = files.sources()
+    tags = files.tags()
+    await art.load()
+    await songs.load()
     offline = await songs.keeping
     if account != nil, offline.values.contains(where: { $0 != .ready }) { await songs.resume() }
   }

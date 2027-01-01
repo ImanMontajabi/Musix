@@ -80,6 +80,10 @@ final class AppModel {
     navigation.showsQueue = launch.showsQueue
     if launch.isPlaying { player.play() }
     guard let page = launch.page else { return }
+    if page.hasPrefix("settings-"), let tab = SettingsTab(rawValue: String(page.dropFirst("settings-".count))) {
+      navigation.openSettings(at: tab)
+      return
+    }
     if let destination = Destination(rawValue: page) {
       navigation.selection = destination
     } else if page == "album", let album = library.shelves.albums.first {
