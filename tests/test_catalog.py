@@ -242,6 +242,40 @@ class CatalogTests(unittest.TestCase):
             self.assertTrue(result['whole'])
             self.assertEqual(result['file'],path)
 
+    def _buffer(self,folder,outcomes):
+        from unittest.mock import patch, MagicMock
+        path=pathlib.Path(folder).resolve()/'abcdefghijk.m4a'
+        left=list(outcomes);seen=[]
+        def extract(*_,**__):
+            # What an earlier try left behind must be gone by the next one.
+            seen.append(sorted(p.name for p in path.parent.iterdir()))
+            outcome=left.pop(0);path.with_suffix('.part').write_bytes(b'x')
+            if outcome: raise RuntimeError(outcome)
+            path.write_bytes(b'audio');return {'duration':4}
+        downloader=MagicMock();downloader.__enter__.return_value=downloader;downloader.__exit__.return_value=False
+        downloader.extract_info.side_effect=extract;downloader.prepare_filename.return_value=str(path)
+        with patch.dict('sys.modules',{'yt_dlp':MagicMock(YoutubeDL=MagicMock(return_value=downloader))}), patch.object(catalog,'make_whole',return_value=True):
+            try: return catalog.run({'op':'buffer','id':'abcdefghijk','directory':folder}),seen
+            except RuntimeError as exc: return str(exc),seen
+
+    def test_a_refused_download_is_asked_for_again(self):
+        import tempfile
+        refused='ERROR: unable to download video data: HTTP Error 403: Forbidden'
+        with tempfile.TemporaryDirectory() as folder:
+            result,seen=self._buffer(folder,[refused,refused,None])
+            self.assertTrue(result['file'].endswith('abcdefghijk.m4a'))
+            self.assertEqual(seen,[[],[],[]])
+        with tempfile.TemporaryDirectory() as folder:
+            result,seen=self._buffer(folder,[refused]*5)
+            self.assertEqual((result,len(seen)),(refused,3))
+
+    def test_other_download_failures_are_not_repeated(self):
+        import tempfile
+        for error in ('ERROR: [youtube] abcdefghijk: Video unavailable','ERROR: [youtube] Unable to download API page: HTTP Error 403: Forbidden','ERROR: unable to download video data: HTTP Error 429: Too Many Requests','This track is too large for temporary buffering'):
+            with tempfile.TemporaryDirectory() as folder:
+                result,seen=self._buffer(folder,[error]*3)
+                self.assertEqual((result,len(seen)),(error,1))
+
     def test_image_size(self):
         self.assertEqual(catalog.artwork({'thumbnails':[{'url':'https://yt3.googleusercontent.com/a=w60-h60-l90-rj'}]}),'https://yt3.googleusercontent.com/a=w544-h544-l90-rj')
 
