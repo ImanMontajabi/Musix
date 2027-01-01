@@ -94,6 +94,13 @@ jobs:
         if: hashFiles('project.yml') != ''
         run: scripts/build-release.sh "$RUNNER_TEMP/out" "$GITHUB_RUN_NUMBER"
 
+      # The app as it ships, started with the bare environment Finder gives it.
+      - name: Smoke test
+        if: hashFiles('project.yml') != ''
+        run: |
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$RUNNER_TEMP" MUSIX_PROFILE="$RUNNER_TEMP/smoke" \
+            "$RUNNER_TEMP/out/Musix.app/Contents/MacOS/Musix" --smoke-test
+
       - name: Pack DMG
         if: hashFiles('project.yml') != ''
         run: scripts/make-dmg.sh "$RUNNER_TEMP/out/Musix.app" "$RUNNER_TEMP/out/Musix-pr$PR-arm64.dmg"
